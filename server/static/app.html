@@ -1471,8 +1471,11 @@ function consVarCatMonth(catId,siteId,m){
 var bySite = STATE.consuntivo.varCat[catId];
 var cat = bySite && bySite[siteId];
 if(!cat) return 0;
-if(cat.suppliers && cat.suppliers.length) return sum(cat.suppliers.map(function(s){return Number(s.values[m])||0;}));
-return Number(cat.total[m])||0;
+// con i fornitori: somma dei fornitori + l'eventuale importo scritto prima dei fornitori (riga «Senza fornitore»).
+// Prima quell'importo veniva ignorato appena compariva il primo fornitore (es. Farmacia mandata da REC): i costi sparivano dall'utile.
+var tot = Number((cat.total||[])[m])||0;
+if(cat.suppliers && cat.suppliers.length) return sum(cat.suppliers.map(function(s){return Number(s.values[m])||0;})) + tot;
+return tot;
 }
 function consFixedRawMonthSite(siteId,m){ var t=0; STATE.fixedItems.forEach(function(it){ t+=consFixedMonth(it.id,siteId,m); }); return t; }
 function consVarRawMonthSite(siteId,m){ var t=0; STATE.varCats.forEach(function(c){ t+=consVarCatMonth(c.id,siteId,m); }); return t; }
@@ -3818,12 +3821,25 @@ body2 += '<tr><td style="text-align:left;white-space:nowrap;">'+String(sup.name)
 for(var m5=0;m5<12;m5++){ body2 += '<td><span class="money-cell"><input type="number" data-role="val" data-sid="'+sup.id+'" data-m="'+m5+'" value="'+(sup.values[m5]||'')+'"/></span></td>'; }
 body2 += '<td id="rowtot_sup_'+sup.id+'">'+fmtEUR(sum(sup.values))+'</td></tr>';
 });
+if((catObj.total||[]).some(function(v){ return (Number(v)||0)!==0; })){
+body2 += '<tr><td style="text-align:left;white-space:nowrap;" title="Importi scritti prima di dividere per fornitore: contano nel totale">Senza fornitore</td>';
+for(var m6=0;m6<12;m6++){ body2 += '<td><span class="money-cell"><input type="number" data-role="tot" data-m="'+m6+'" value="'+(catObj.total[m6]||'')+'"/></span></td>'; }
+body2 += '<td id="rowtot_cvt_'+siteId+'_'+c.id+'">'+fmtEUR(sum(catObj.total))+'</td></tr>';
+}
 var mesiCatV = function(){ var a=[]; for(var q=0;q<12;q++) a.push(consVarCatMonth(c.id,siteId,q)); return a; };
 var idTotV = 'mtot_cv_'+siteId+'_'+c.id;
 body2 += rigaTotaleMacro(c.name, mesiCatV(), idTotV);
 table2.innerHTML = '<thead>'+head2+'</thead><tbody>'+body2+'</tbody>';
 wrap2.appendChild(table2); det.appendChild(wrap2);
 wrap2.style.marginBottom='4px';
+table2.querySelectorAll('input[data-role=tot]').forEach(function(inp){
+inp.addEventListener('input', function(){
+catObj.total[parseInt(inp.dataset.m,10)] = parseFloat(inp.value)||0;
+saveState();
+var rt = document.getElementById('rowtot_cvt_'+siteId+'_'+c.id); if(rt) rt.textContent = fmtEUR(sum(catObj.total));
+refreshCatTotal(); aggiornaRigaTotaleMacro(idTotV, mesiCatV());
+});
+});
 table2.querySelectorAll('input[data-role=val]').forEach(function(inp){
 inp.addEventListener('input', function(){
 var sup=catObj.suppliers.find(function(s){return s.id===inp.dataset.sid;});
