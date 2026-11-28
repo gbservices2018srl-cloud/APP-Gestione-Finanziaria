@@ -358,6 +358,8 @@ details.cat-collapse[open] summary:before{content:'▾ '; }
 .inc-leg{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px;font-size:12.5px;color:var(--text-soft)}
 .inc-leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
 .sub-note{margin-top:10px;font-size:12px;color:var(--text-soft)}
+#rete{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9998;max-width:calc(100vw - 32px);padding:9px 16px;border-radius:999px;font-weight:700;font-size:13.5px;box-shadow:0 6px 20px rgba(0,0,0,.15)}
+#rete.off{background:#fbf0cf;color:#7a5b00;border:1px solid #e6c766}#rete.on{background:#e1efec;color:#2f6f66;border:1px solid #b9dcd5}
 </style>
 <!-- dopo una modifica la pagina resta dov'era (comune a tutte le app To Smile) -->
 <script src="https://appgestione.it/static/resta-qui.js?v=6" defer></script>
@@ -739,6 +741,7 @@ var forgotPasswordSent = false;
 var loginBusy = false;
 async function apiGet(path){
 var res = await fetch(path, {credentials:'include'});
+if(path === '/api/company/data') segnaRete(res.headers.get('X-Copia-Offline') === '1');
 var data = null;
 try{ data = await res.json(); }catch(e){}
 return {ok:res.ok, status:res.status, data:data};
@@ -802,6 +805,7 @@ try{ var r = await apiGet('/api/sso/status'); ssoInfo = r.ok ? r.data : null; }c
 async function companyLogout(goHome){
 var wasSso = ssoMode;
 try{ await apiSend('/api/company/logout', 'POST'); }catch(e){}
+try{ if(navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('cancella-copia'); }catch(e){}
 ssoMode = false;
 if(goHome && wasSso && ssoHome){ location.href = ssoHome; return; }
 isLoggedIn = false; STATE = null; companyDisplayName=''; companyPlan='free';
@@ -829,10 +833,101 @@ var r = await apiGet('/api/company/data');
 if(r.ok && r.data){
 companyPlan = r.data.plan || 'free';
 serverRev = (r.data.rev === undefined || r.data.rev === null) ? null : r.data.rev; datiInConflitto = false;
-return sanitizeState(r.data.data || {});
+var st = sanitizeState(r.data.data || {});
+DATIBASE = clona(st);
+// modifiche fatte senza internet e non ancora inviate: si riparte da quelle
+var pend = await offLeggi();
+if(pend && pend.mine){ DATIBASE = pend.base; serverRev = pend.rev; haPend = true; setTimeout(function(){ barraRete(); inviaOffline(); }, 500); return sanitizeState(pend.mine); }
+return st;
 }
 return defaultState();
 }
+
+/* ===== Senza internet: copia sul dispositivo, modifiche salvate in locale e inviate quando torna la rete =====
+   Al ritorno: se intanto i dati non sono cambiati si salvano così; se sono cambiati (es. REC o AlfaDocs di notte)
+   si uniscono casella per casella: le tue modifiche + quelle arrivate nel frattempo. La versione di prima resta nello Storico. */
+var DATIBASE = null, OFFLINE = false, invioOff = false;
+function clona(x){ return JSON.parse(JSON.stringify(x)); }
+var offDb = null;
+function offApri(){ return offDb || (offDb = new Promise(function(ok, ko){ try{ var q = indexedDB.open('finanza-offline', 1); q.onupgradeneeded = function(){ q.result.createObjectStore('pend'); }; q.onsuccess = function(){ ok(q.result); }; q.onerror = function(){ ko(q.error); }; }catch(e){ ko(e); } })); }
+function offChiave(){ return 'az:' + (companyDisplayName || ''); }
+async function offLeggi(){ try{ var d = await offApri(); return await new Promise(function(ok){ var q = d.transaction('pend').objectStore('pend').get(offChiave()); q.onsuccess = function(){ ok(q.result || null); }; q.onerror = function(){ ok(null); }; }); }catch(e){ return null; } }
+async function offScrivi(v){ try{ var d = await offApri(); await new Promise(function(ok, ko){ var t = d.transaction('pend', 'readwrite'); if(v) t.objectStore('pend').put(v, offChiave()); else t.objectStore('pend').delete(offChiave()); t.oncomplete = ok; t.onerror = function(){ ko(t.error); }; }); return true; }catch(e){ return false; } }
+var haPend = false;
+function segnaRete(daCopia){
+OFFLINE = daCopia || !navigator.onLine;
+if(!daCopia){ try{ localStorage.setItem('fin-copia-del', new Date().toISOString()); }catch(e){} }
+barraRete();
+}
+function barraRete(){
+var b = document.getElementById('rete'), off = OFFLINE || !navigator.onLine;
+if(!isLoggedIn || (!off && !haPend)){ if(b) b.remove(); return; }
+if(!b){ b = document.createElement('div'); b.id = 'rete'; document.body.appendChild(b); }
+var del = ''; try{ var t = localStorage.getItem('fin-copia-del'); if(t) del = new Date(t).toLocaleString('it-IT', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}); }catch(e){}
+b.className = off ? 'off' : 'on';
+b.textContent = off ? ('\ud83d\udcf4 Sei offline' + (del ? ' \u00b7 copia del ' + del : '') + (haPend ? ' \u00b7 modifiche salvate sul dispositivo' : '')) : '\u21bb Invio le modifiche fatte senza internet\u2026';
+}
+async function salvaOffline(){
+var pend = await offLeggi();
+var v = { base: pend ? pend.base : (DATIBASE || clona(STATE)), rev: pend ? pend.rev : serverRev, mine: clona(STATE), il: new Date().toISOString() };
+haPend = await offScrivi(v);
+barraRete();
+return haPend;
+}
+var ugualeJ = function(a, b){ return JSON.stringify(a) === JSON.stringify(b); };
+// unione a tre: base = com'era quando sei andato offline, mine = le tue modifiche, theirs = com'è adesso sul server
+function unisci(base, mine, theirs, conta){
+if(ugualeJ(mine, base)) return theirs;
+if(ugualeJ(theirs, base) || ugualeJ(theirs, mine)) return mine;
+var ogg = function(x){ return x && typeof x === 'object' && !Array.isArray(x); };
+if(Array.isArray(mine) && Array.isArray(theirs)){
+  var conId = function(a){ return Array.isArray(a) && a.every(function(x){ return x && typeof x === 'object' && x.id !== undefined; }); };
+  if(conId(mine) && conId(theirs) && (base === undefined || conId(base))){
+    var B = {}, M = {}, T = {}; (base || []).forEach(function(x){ B[x.id] = x; }); mine.forEach(function(x){ M[x.id] = x; }); theirs.forEach(function(x){ T[x.id] = x; });
+    var out = [];
+    theirs.forEach(function(x){ if(!(x.id in M) && (x.id in B) && ugualeJ(x, B[x.id])) return; /* tolto da te, non toccato dagli altri */
+      out.push(x.id in M ? unisci(B[x.id], M[x.id], x, conta) : x); });
+    mine.forEach(function(x){ if(!(x.id in T) && !(x.id in B)) out.push(x); /* aggiunto da te */ });
+    return out;
+  }
+  if(base && Array.isArray(base) && mine.length === theirs.length && base.length === mine.length) return mine.map(function(x, i){ return unisci(base[i], x, theirs[i], conta); });
+  conta.n++; return mine;
+}
+if(ogg(mine) && ogg(theirs)){
+  var b = ogg(base) ? base : {}, o = {}, chiavi = {};
+  Object.keys(mine).concat(Object.keys(theirs)).forEach(function(k){ chiavi[k] = 1; });
+  Object.keys(chiavi).forEach(function(k){
+    var inM = k in mine, inT = k in theirs, inB = k in b;
+    if(inM && inT) o[k] = unisci(b[k], mine[k], theirs[k], conta);
+    else if(inM && !inT){ if(!inB) o[k] = mine[k]; else if(!ugualeJ(mine[k], b[k])){ o[k] = mine[k]; conta.n++; } }
+    else if(!inM && inT){ if(!inB) o[k] = theirs[k]; else if(!ugualeJ(theirs[k], b[k])){ o[k] = theirs[k]; conta.n++; } }
+  });
+  return o;
+}
+conta.n++; return mine;   /* stessa casella cambiata da tutti e due: vale la tua */
+}
+async function inviaOffline(){
+if(invioOff || !navigator.onLine || !isLoggedIn) return;
+var pend = await offLeggi(); if(!pend || !pend.mine){ haPend = false; barraRete(); return; }
+invioOff = true; haPend = true; OFFLINE = false; barraRete();
+try{
+  var r = await apiSend('/api/company/data', 'PUT', {data: pend.mine, rev: pend.rev, offline: true}), conta = {n: 0}, finale = pend.mine;
+  if(r.status === 409){
+    var c = await apiGet('/api/company/data'); if(!c.ok || !c.data) throw new Error('rete');
+    finale = unisci(pend.base, pend.mine, sanitizeState(c.data.data || {}), conta);
+    r = await apiSend('/api/company/data', 'PUT', {data: finale, rev: c.data.rev, offline: true});
+  }
+  if(!r.ok) throw new Error('salvataggio');
+  serverRev = r.data.rev; DATIBASE = clona(finale); STATE = sanitizeState(clona(finale));
+  await offScrivi(null); haPend = false; datiInConflitto = false;
+  flashStatus('Di nuovo online: modifiche salvate' + (conta.n ? ' (unite con quelle arrivate nel frattempo)' : ''));
+  render();
+}catch(e){ /* ancora senza rete: si riprova dopo, niente si perde */ }
+invioOff = false; barraRete();
+}
+window.addEventListener('online', function(){ OFFLINE = false; barraRete(); inviaOffline(); });
+window.addEventListener('offline', function(){ OFFLINE = true; barraRete(); });
+if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-finanza.js').catch(function(){});
 var saveTimer = null;
 var lastSaveOk = true;
 // un salvataggio alla volta; se nel frattempo i dati sono stati cambiati da un'altra finestra o da un altro
@@ -847,17 +942,20 @@ if(datiInConflitto){ mostraConflitto(); return; }
 if(saveInCorso){ saveDaRifare = true; return; }
 saveInCorso = true; saveDaRifare = false;
 try{
+if(haPend || OFFLINE || !navigator.onLine) throw new Error('offline');   // ci sono già modifiche offline da inviare: si continua sul dispositivo
 var corpo = {data: STATE}; if(serverRev !== null) corpo.rev = serverRev;
 var r = await apiSend('/api/company/data', 'PUT', corpo);
 if(r.status === 409 && r.data && r.data.conflict){ datiInConflitto = true; lastSaveOk = false; mostraConflitto(); }
 else {
 lastSaveOk = r.ok;
-if(r.ok && r.data && r.data.rev !== undefined) serverRev = r.data.rev;
+if(r.ok && r.data && r.data.rev !== undefined){ serverRev = r.data.rev; DATIBASE = clona(STATE); }
 flashStatus(r.ok ? 'Salvato' : 'Errore nel salvataggio: riprova');
 }
 }catch(e){
-lastSaveOk = false;
-flashStatus('Connessione assente: dati NON salvati, riprova quando torni online');
+// senza internet: le modifiche restano sul dispositivo e partono da sole quando torna la rete
+lastSaveOk = await salvaOffline();
+flashStatus(lastSaveOk ? 'Salvato sul dispositivo: lo invio quando torna internet' : 'Connessione assente: dati NON salvati, riprova quando torni online');
+if(navigator.onLine && !OFFLINE) setTimeout(inviaOffline, 3000);
 }
 saveInCorso = false;
 if(saveDaRifare && !datiInConflitto) eseguiSalvataggio();
@@ -876,7 +974,7 @@ STATE = await serverLoadState();
 isLoggedIn = true;
 currentPage = 'dashboard';
 resetInactivityTimer();
-render();
+render(); barraRete();
 }
 async function bootApp(){
 var name = await checkSession();
@@ -1425,7 +1523,7 @@ function consRevenueMonthSite(siteId,m){ var arr = STATE.consuntivo.revenue[site
 function consRevenueMonthAll(m){ var t=0; STATE.sites.forEach(function(s){ t+=consRevenueMonthSite(s.id,m); }); return t; }
 function consProduzioneMonthSite(siteId,m){ var arr = STATE.consuntivo.produzione[siteId]; return arr?(Number(arr[m])||0):0; }
 function consProduzioneMonthAll(m){ var t=0; STATE.sites.forEach(function(s){ t+=consProduzioneMonthSite(s.id,m); }); return t; }
-// BASE DI CALCOLO (tasto in alto nelle pagine): utile, incidenze e percentuali sul fatturato incassato (predefinito) o sul valore della produzione.
+// DATIBASE DI CALCOLO (tasto in alto nelle pagine): utile, incidenze e percentuali sul fatturato incassato (predefinito) o sul valore della produzione.
 // Cambia solo i calcoli: i dati inseriti restano tutti come sono.
 function baseProd(){ return !!(STATE && STATE.baseCalcolo==='produzione'); }
 function baseMonthSite(siteId,m){ return baseProd() ? consProduzioneMonthSite(siteId,m) : consRevenueMonthSite(siteId,m); }

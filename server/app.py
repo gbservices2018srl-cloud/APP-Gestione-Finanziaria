@@ -876,7 +876,8 @@ def company_save_data():
                 incoming.pop("alfadocs", None)
     except Exception:
         pass
-    salva_versione(db, session["company_id"], row["data"])
+    # modifiche fatte senza internet: la versione di prima resta sempre nello Storico versioni
+    salva_versione(db, session["company_id"], row["data"], "prima delle modifiche fatte offline" if body.get("offline") else "", forza=bool(body.get("offline")))
     db.execute(
         "UPDATE companies SET data=?, rev=? WHERE id=?",
         (json.dumps(incoming), rev + 1, session["company_id"])
@@ -994,6 +995,15 @@ def company_reset_password_with_token():
 
 # ---------------------------------------------------------------- static
 # L'app vive sulla radice del suo sottodominio (finanza.appgestione.it), non sotto un percorso.
+# Gestione finanziaria senza internet: il «service worker» tiene sul dispositivo la pagina e l'ultima copia dei dati
+@app.route("/sw-finanza.js", methods=["GET"])
+def serve_sw():
+    r = send_from_directory(STATIC_DIR, "sw-finanza.js", mimetype="application/javascript")
+    r.headers["Cache-Control"] = "no-cache"
+    r.headers["Service-Worker-Allowed"] = "/"
+    return r
+
+
 @app.route("/", methods=["GET"])
 def serve_index():
     r = send_from_directory(STATIC_DIR, "app.html")
