@@ -4283,6 +4283,13 @@ var listinoFilter = '';
 var listinoSelected = {};
 var listinoImportRows = [];
 var listinoImportStatus = '';
+// categorie del listino: le sei di base più quelle nuove usate in almeno una prestazione (se non la usa più nessuno, sparisce)
+var CATEGORIE_LISTINO = ['Generalistica','Implantologia','Ortodonzia','Igiene','Protesi generale','Protesi implantare'];
+function categorieListino(){
+var extra = [];
+(STATE.listino || []).forEach(function(r){ if(r.categoria && CATEGORIE_LISTINO.indexOf(r.categoria) < 0 && extra.indexOf(r.categoria) < 0) extra.push(r.categoria); });
+return CATEGORIE_LISTINO.concat(extra.sort(function(a,b){ return a.localeCompare(b,'it'); }));
+}
 RENDERERS.listino = function(main){
 main.appendChild(el('h1','pagetitle','Listino prezzi & margini'));
 main.appendChild(el('p','pagesub','Per ogni prestazione: tariffa, tempo di lavorazione e costi, con calcolo automatico di margine di contribuzione, punto di pareggio e guadagno al minuto.'));
@@ -4495,7 +4502,7 @@ var isFirst = row.id===firstListinoId;
 body += '<tr>'+
 '<td>'+(isFirst?'':'<input type="checkbox" data-sel="'+row.id+'" '+(listinoSelected[row.id]?'checked':'')+'/>')+'</td>'+
 '<td><input type="text" data-id="'+row.id+'" data-f="label" value="'+row.label.replace(/"/g,'&quot;')+'" style="width:220px;text-align:left;"/></td>'+
-'<td><select data-cat="'+row.id+'" style="width:auto;min-width:150px;">'+['','Generalistica','Implantologia','Ortodonzia','Igiene','Protesi generale','Protesi implantare'].map(function(c){ return '<option value="'+c+'"'+((row.categoria||'')===c?' selected':'')+'>'+(c||'— scegli —')+'</option>'; }).join('')+'</select></td>'+
+'<td><select data-cat="'+row.id+'" style="width:auto;min-width:150px;">'+[''].concat(categorieListino()).map(function(c){ var v = c.replace(/"/g,'&quot;'); return '<option value="'+v+'"'+((row.categoria||'')===c?' selected':'')+'>'+(c ? c.replace(/&/g,'&amp;').replace(/</g,'&lt;') : '— scegli —')+'</option>'; }).join('')+'<option value="__nuova">+ Nuova categoria…</option></select></td>'+
 '<td><span class="money-cell"><input type="number" data-id="'+row.id+'" data-f="tariffa" value="'+row.tariffa+'"/></span></td>'+
 '<td><input type="number" data-id="'+row.id+'" data-f="tempo" value="'+row.tempo+'"/></td>'+
 '<td><span class="money-cell"><input type="number" data-id="'+row.id+'" data-f="materiali" value="'+row.materiali+'"/></span>'+incMini(row.materiali, row.tariffa, 'mat')+'</td>'+
@@ -4514,11 +4521,17 @@ table.innerHTML = '<thead>'+head+'</thead><tbody>'+body+'</tbody>';
 wrap.appendChild(table); card.appendChild(wrap);
 main.appendChild(card);
 main.appendChild(incidenzeMedie(conTariffa, costoFissoUnitPct));
-// categoria della prestazione (per la produzione nell'app REC)
+// categoria della prestazione (per la produzione nell'app REC); «+ Nuova categoria…» ne aggiunge una
 table.querySelectorAll('select[data-cat]').forEach(function(sel){
 sel.addEventListener('change', function(){
 var row = STATE.listino.find(function(r){return r.id===sel.dataset.cat;});
 if(!row) return;
+if(sel.value === '__nuova'){
+var n = (prompt('Nome della nuova categoria') || '').replace(/\s+/g,' ').trim().slice(0, 60);
+if(!n){ sel.value = row.categoria || ''; return; }
+var gia = categorieListino().find(function(c){ return c.toLowerCase() === n.toLowerCase(); });
+row.categoria = gia || n; saveState(); render(); return;
+}
 if(sel.value) row.categoria = sel.value; else delete row.categoria;
 saveState();
 });
