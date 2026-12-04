@@ -4287,9 +4287,9 @@ RENDERERS.listino = function(main){
 main.appendChild(el('h1','pagetitle','Listino prezzi & margini'));
 main.appendChild(el('p','pagesub','Per ogni prestazione: tariffa, tempo di lavorazione e costi, con calcolo automatico di margine di contribuzione, punto di pareggio e guadagno al minuto.'));
 var csvBtn = makeCsvDownloadButton('Scarica Excel (CSV)', function(){
-var headers = ['Prestazione','Tariffa (\u20ac)','Tempo (min)','Materiali (\u20ac)','Laboratorio (\u20ac)','% Professionista','Costo prof. fisso (\u20ac)','Costo fisso applicato'];
+var headers = ['Prestazione','Tariffa (\u20ac)','Tempo (min)','Materiali (\u20ac)','Laboratorio (\u20ac)','% Professionista','Costo prof. fisso (\u20ac)','Costo fisso applicato','Categoria'];
 var rows = STATE.listino.map(function(r){
-return [r.label, r.tariffa, r.tempo, r.materiali, r.lab, Math.round(r.percProf*1000)/10, r.costoProf, r.senzaFissi ? 'no' : 's\u00ec'];
+return [r.label, r.tariffa, r.tempo, r.materiali, r.lab, Math.round(r.percProf*1000)/10, r.costoProf, r.senzaFissi ? 'no' : 's\u00ec', r.categoria || ''];
 });
 downloadCsv('listino_prezzi_'+(new Date().toISOString().slice(0,10))+'.csv', headers, rows);
 });
@@ -4486,7 +4486,7 @@ main.appendChild(selRow);
 var card = el('div','card');
 var wrap = el('div','table-scroll');
 var table = document.createElement('table'); table.className='datatable';
-var head = '<tr><th></th><th>Prestazione</th><th>Tariffa</th><th>Tempo (min)</th><th>Materiali</th><th>Lab.</th><th>% Prof.</th><th>Costo prof. fisso</th><th title="Togli la spunta per le voci che non devono portare costi fissi (es. adiuvanti a una terapia)">Applica costo fisso</th><th>Costo fisso</th><th>Costi var. tot.</th><th>Costi totali</th><th>MDC</th><th>MDC%</th><th>BEP prest.</th><th>EBIT</th><th>Margine%</th><th>&euro;/min</th><th></th></tr>';
+var head = '<tr><th></th><th>Prestazione</th><th>Categoria</th><th>Tariffa</th><th>Tempo (min)</th><th>Materiali</th><th>Lab.</th><th>% Prof.</th><th>Costo prof. fisso</th><th title="Togli la spunta per le voci che non devono portare costi fissi (es. adiuvanti a una terapia)">Applica costo fisso</th><th>Costo fisso</th><th>Costi var. tot.</th><th>Costi totali</th><th>MDC</th><th>MDC%</th><th>BEP prest.</th><th>EBIT</th><th>Margine%</th><th>&euro;/min</th><th></th></tr>';
 var body = '';
 var filtered = STATE.listino.filter(function(r){ return !listinoFilter || r.label.toLowerCase().indexOf(listinoFilter.toLowerCase())>=0; });
 filtered.forEach(function(row){
@@ -4495,6 +4495,7 @@ var isFirst = row.id===firstListinoId;
 body += '<tr>'+
 '<td>'+(isFirst?'':'<input type="checkbox" data-sel="'+row.id+'" '+(listinoSelected[row.id]?'checked':'')+'/>')+'</td>'+
 '<td><input type="text" data-id="'+row.id+'" data-f="label" value="'+row.label.replace(/"/g,'&quot;')+'" style="width:220px;text-align:left;"/></td>'+
+'<td><select data-cat="'+row.id+'" style="width:auto;min-width:150px;">'+['','Generalistica','Implantologia','Ortodonzia','Igiene','Protesi generale','Protesi implantare'].map(function(c){ return '<option value="'+c+'"'+((row.categoria||'')===c?' selected':'')+'>'+(c||'— scegli —')+'</option>'; }).join('')+'</select></td>'+
 '<td><span class="money-cell"><input type="number" data-id="'+row.id+'" data-f="tariffa" value="'+row.tariffa+'"/></span></td>'+
 '<td><input type="number" data-id="'+row.id+'" data-f="tempo" value="'+row.tempo+'"/></td>'+
 '<td><span class="money-cell"><input type="number" data-id="'+row.id+'" data-f="materiali" value="'+row.materiali+'"/></span>'+incMini(row.materiali, row.tariffa, 'mat')+'</td>'+
@@ -4513,6 +4514,15 @@ table.innerHTML = '<thead>'+head+'</thead><tbody>'+body+'</tbody>';
 wrap.appendChild(table); card.appendChild(wrap);
 main.appendChild(card);
 main.appendChild(incidenzeMedie(conTariffa, costoFissoUnitPct));
+// categoria della prestazione (per la produzione nell'app REC)
+table.querySelectorAll('select[data-cat]').forEach(function(sel){
+sel.addEventListener('change', function(){
+var row = STATE.listino.find(function(r){return r.id===sel.dataset.cat;});
+if(!row) return;
+if(sel.value) row.categoria = sel.value; else delete row.categoria;
+saveState();
+});
+});
 table.querySelectorAll('input[data-nofissi]').forEach(function(cb){
 cb.addEventListener('change', function(){
 var row = STATE.listino.find(function(r){return r.id===cb.dataset.nofissi;});

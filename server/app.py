@@ -1137,7 +1137,8 @@ def appgestione_aziende():
 
 
 # Compenso medici (app To Smile): il Listino & margini, solo le colonne che servono al compenso.
-# percProf = % del medico su (tariffa - laboratorio); costoProf = compenso fisso in euro; lab = costo di laboratorio.
+# percProf = % del medico su (tariffa - laboratorio); costoProf = compenso fisso in euro; lab = costo di laboratorio;
+# categoria = Generalistica, Implantologia, Ortodonzia, Igiene, Protesi generale o Protesi implantare (per la produzione nell'app REC).
 @app.route("/api/_appgestione/listino", methods=["GET"])
 def appgestione_listino():
     if not _chiave_app_ok():
@@ -1152,7 +1153,8 @@ def appgestione_listino():
         if not isinstance(lab, str) or not lab.strip():
             continue
         num = lambda v: float(v) if isinstance(v, (int, float)) else 0.0
-        out.append({"label": lab.strip(), "lab": num(r.get("lab")), "percProf": num(r.get("percProf")), "costoProf": num(r.get("costoProf"))})
+        cat = r.get("categoria") if isinstance(r.get("categoria"), str) else ""
+        out.append({"label": lab.strip(), "lab": num(r.get("lab")), "percProf": num(r.get("percProf")), "costoProf": num(r.get("costoProf")), "categoria": cat})
     return jsonify({"listino": out})
 
 
