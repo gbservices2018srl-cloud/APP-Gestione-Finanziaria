@@ -4301,41 +4301,66 @@ return [r.label, r.tariffa, r.tempo, r.materiali, r.lab, Math.round(r.percProf*1
 downloadCsv('listino_prezzi_'+(new Date().toISOString().slice(0,10))+'.csv', headers, rows);
 });
 main.appendChild(csvBtn);
-var importBtn = makeCsvDownloadButton('Importa da Excel (CSV)', function(){});
+var importBtn = makeCsvDownloadButton('Importa da Excel (CSV o XLSX)', function(){});
 importBtn.style.background = 'var(--purple)';
 importBtn.style.marginLeft = '10px';
 var fileInp = document.createElement('input');
-fileInp.type = 'file'; fileInp.accept = '.csv,text/csv'; fileInp.style.display = 'none';
-importBtn.onclick = function(){ fileInp.click(); };
-fileInp.addEventListener('change', function(){
-var f = fileInp.files[0];
-if(!f) return;
-var reader = new FileReader();
-reader.onload = function(){
-var rows = parseCsvFile(reader.result);
+fileInp.type = 'file'; fileInp.accept = '.csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel'; fileInp.style.display = 'none';
+importBtn.onclick = function(){ fileInp.value = ''; fileInp.click(); };
+// righe del file → voci: colonna del nome e del prezzo dall'intestazione (Prestazione/Voce… e Tariffa/Prezzo…), altrimenti 1ª e 2ª colonna
+function elaboraRigheListino(rows){
+rows = (rows || []).map(function(r){ return (r || []).map(function(c){ return c == null ? '' : String(c).trim(); }); }).filter(function(r){ return r.some(function(c){ return c !== ''; }); });
 if(!rows.length){ listinoImportStatus = 'Il file sembra vuoto.'; listinoImportRows = []; render(); return; }
-// se la seconda cella della prima riga non sembra un prezzo, la trattiamo come intestazione e la saltiamo
-var startIdx = 0;
-if(rows[0].length>=2 && isNaN(parseFlexibleNumber(rows[0][1]))) startIdx = 1;
+var cNome = 0, cPrezzo = 1, cCat = -1, startIdx = 0;
+for(var h=0; h<Math.min(rows.length, 10); h++){
+var low = rows[h].map(function(c){ return c.toLowerCase(); });
+var iN = low.findIndex(function(c){ return /prestaz|voce|descriz|^nome|trattament/.test(c); });
+var iP = low.findIndex(function(c){ return /tariff|prezzo|importo|listino|costo paz|€/.test(c); });
+if(iN > -1 && iP > -1){ cNome = iN; cPrezzo = iP; cCat = low.findIndex(function(c){ return /^categoria/.test(c); }); startIdx = h + 1; break; }
+}
+// senza intestazione riconosciuta: se la 2ª cella della 1ª riga non è un prezzo, la prima riga è un'intestazione
+if(startIdx === 0 && rows[0].length>=2 && isNaN(parseFlexibleNumber(rows[0][1]))) startIdx = 1;
 var parsed = [];
 for(var i=startIdx;i<rows.length;i++){
 var r = rows[i];
-if(!r[0] || !r[0].trim()) continue;
-var price = r.length>1 ? parseFlexibleNumber(r[1]) : NaN;
+var name = (r[cNome] || '').trim();
+if(!name) continue;
+var price = parseFlexibleNumber(r[cPrezzo]);
 if(isNaN(price)) continue;
-var name = r[0].trim();
 var existing = STATE.listino.find(function(x){ return x.label.trim().toLowerCase()===name.toLowerCase(); });
-parsed.push({
-name: name, price: price, include: true,
-existingId: existing ? existing.id : null,
-oldPrice: existing ? existing.tariffa : null
-});
+parsed.push({ name: name, price: price, categoria: cCat > -1 ? (r[cCat] || '').trim() : '', include: true,
+existingId: existing ? existing.id : null, oldPrice: existing ? existing.tariffa : null });
 }
 listinoImportRows = parsed;
 listinoImportStatus = parsed.length ? ('Lette '+parsed.length+' voci. Controlla prima di importare.') : 'Non ho trovato righe valide (nome + prezzo) in questo file.';
 render();
-};
+}
+// XLSX: la libreria si carica solo quando serve (primo foglio del file)
+function caricaXlsx(cb){
+if(window.XLSX) return cb();
+var sc = document.createElement('script');
+sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+sc.onload = cb;
+sc.onerror = function(){ listinoImportStatus = 'Non riesco a leggere il file Excel ora: riprova, oppure salvalo come CSV.'; render(); };
+document.head.appendChild(sc);
+}
+fileInp.addEventListener('change', function(){
+var f = fileInp.files[0];
+if(!f) return;
+var reader = new FileReader();
+if(/\.xlsx?$/i.test(f.name)){
+reader.onload = function(){ caricaXlsx(function(){
+try {
+var wb = XLSX.read(new Uint8Array(reader.result), { type: 'array' });
+var ws = wb.Sheets[wb.SheetNames[0]];
+elaboraRigheListino(XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' }));
+} catch(e){ listinoImportStatus = 'Il file Excel non si apre: controlla che sia un .xlsx valido.'; listinoImportRows = []; render(); }
+}); };
+reader.readAsArrayBuffer(f);
+} else {
+reader.onload = function(){ elaboraRigheListino(parseCsvFile(reader.result)); };
 reader.readAsText(f, 'UTF-8');
+}
 });
 main.appendChild(importBtn);
 main.appendChild(fileInp);
@@ -4343,7 +4368,7 @@ if(listinoImportStatus) main.appendChild(el('div','notebox', listinoImportStatus
 if(listinoImportRows && listinoImportRows.length){
 var impCard = el('div','card');
 impCard.appendChild(el('h2',null,'Anteprima importazione'));
-impCard.appendChild(el('div','help-tip','Le voci gi\u00e0 presenti nel tuo listino (stesso nome) vengono aggiornate solo nel prezzo; le altre vengono aggiunte come nuove. Togli la spunta a quelle che non vuoi importare.'));
+impCard.appendChild(el('div','help-tip','Le voci gi\u00e0 presenti nel tuo listino (stesso nome) vengono aggiornate nel prezzo (e nella categoria, se il file ha la colonna Categoria); le altre vengono aggiunte come nuove. Togli la spunta a quelle che non vuoi importare.'));
 var impWrap = el('div','table-scroll');
 var impTable = document.createElement('table'); impTable.className='datatable';
 var impHead = '<tr><th>Importa</th><th>Prestazione</th><th>Prezzo nel file</th><th>Situazione</th></tr>';
@@ -4369,9 +4394,11 @@ listinoImportRows.forEach(function(r){
 if(!r.include) return;
 if(r.existingId){
 var row = STATE.listino.find(function(x){return x.id===r.existingId;});
-if(row){ row.tariffa = r.price; n++; }
+if(row){ row.tariffa = r.price; if(r.categoria) row.categoria = r.categoria; n++; }
 } else {
-STATE.listino.push({id:uid('lst'), label:r.name, tariffa:r.price, tempo:0, materiali:0, lab:0, percProf:0, costoProf:0});
+var nuova = {id:uid('lst'), label:r.name, tariffa:r.price, tempo:0, materiali:0, lab:0, percProf:0, costoProf:0};
+if(r.categoria) nuova.categoria = r.categoria;
+STATE.listino.push(nuova);
 n++;
 }
 });
