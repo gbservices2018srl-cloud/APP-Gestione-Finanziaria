@@ -1216,6 +1216,101 @@ def appgestione_consuntivo():
                     "voceMateriale": cat_mat.get("name") if cat_mat else None, "sedi": sedi, "direzione": direzione})
 
 
+# KPI di studio (suite To Smile): per ogni sede e mese dell'anno aperto, fatturato, produzione, costi totali
+# (fissi + variabili, con la quota della sede direzionale come nel Riepilogo) e i costi di medici, laboratorio,
+# materiale di consumo e personale (stipendi lordi). Solo lettura: non cambia niente.
+def _kpi_var(d, cid, sid, m):
+    e = (((d.get("consuntivo") or {}).get("varCat") or {}).get(cid) or {}).get(sid)
+    if not e:
+        return 0.0
+    tot = _num((e.get("total") or [0] * 12)[m] if len(e.get("total") or []) > m else 0)
+    sup = e.get("suppliers") or []
+    if sup:
+        return sum(_num((x.get("values") or [])[m] if len(x.get("values") or []) > m else 0) for x in sup) + tot
+    return tot
+
+
+def _kpi_fix(d, iid, sid, m):
+    arr = (((d.get("consuntivo") or {}).get("fixed") or {}).get(iid) or {}).get(sid) or []
+    return _num(arr[m]) if len(arr) > m else 0.0
+
+
+@app.route("/api/_appgestione/kpi", methods=["GET"])
+def appgestione_kpi():
+    if not _chiave_app_ok():
+        return json_error("Non autorizzato.", 401)
+    row = get_db().execute("SELECT data FROM companies WHERE id=?", (request.args.get("azienda", ""),)).fetchone()
+    if row is None:
+        return json_error("Azienda non trovata.", 404)
+    d = json.loads(row["data"] or "{}")
+    cons = d.get("consuntivo") or {}
+    sites = d.get("sites") or []
+    ids = [s.get("id") for s in sites]
+    var_cats = d.get("varCats") or []
+    fix_cats = d.get("fixedCats") or []
+    fix_items = d.get("fixedItems") or []
+    trova = lambda rx: [c for c in var_cats if re.search(rx, c.get("name") or "", re.I)]
+    gruppi = {"medici": trova(r"dottor|medic"), "laboratorio": trova(r"\blaborator"), "materiale": trova(r"material.*consumo")}
+    stip = {c.get("id") for c in fix_cats if re.search(r"stipend", c.get("name") or "", re.I)}
+    voci = {k: [c.get("name") for c in v] for k, v in gruppi.items()}
+    voci["personale"] = [c.get("name") for c in fix_cats if c.get("id") in stip]
+    base_prod = d.get("baseCalcolo") == "produzione"
+    arr = lambda k, sid, m: _num((cons.get(k) or {}).get(sid, [])[m]) if len((cons.get(k) or {}).get(sid, [])) > m else 0.0
+    # costi «grezzi» di ogni sede e mese, totali e per gruppo
+    raw = {}
+    for sid in ids:
+        raw[sid] = []
+        for m in range(12):
+            fissi = sum(_kpi_fix(d, it.get("id"), sid, m) for it in fix_items)
+            vari = sum(_kpi_var(d, c.get("id"), sid, m) for c in var_cats)
+            g = {k: sum(_kpi_var(d, c.get("id"), sid, m) for c in v) for k, v in gruppi.items()}
+            g["personale"] = sum(_kpi_fix(d, it.get("id"), sid, m) for it in fix_items if it.get("catId") in stip)
+            g["costi"] = fissi + vari
+            raw[sid].append(g)
+    # sede direzionale: i suoi costi si ripartiscono sulle sedi scelte (stesse regole della pagina Riepilogo)
+    dz = d.get("direzione") or {}
+    D = None
+    if dz.get("sedeId") in ids:
+        rip = [x for x in (dz.get("sedi") or []) if x in ids and x != dz.get("sedeId")]
+        if rip:
+            D = {"sede": dz.get("sedeId"), "sedi": rip, "criterio": dz.get("criterio") or "base", "quote": dz.get("quote") or {}}
+    def pesi(m):
+        w = {}
+        if D["criterio"] == "fisse":
+            for x in D["sedi"]:
+                w[x] = max(0.0, _num(D["quote"].get(x))) / 100
+            t = sum(w.values())
+            if t > 1:
+                w = {k: v / t for k, v in w.items()}
+            return w
+        if D["criterio"] == "base":
+            for x in D["sedi"]:
+                w[x] = max(0.0, arr("produzione" if base_prod else "revenue", x, m))
+            t = sum(w.values())
+            if t > 0:
+                return {k: v / t for k, v in w.items()}
+        return {x: 1 / len(D["sedi"]) for x in D["sedi"]}
+    out = []
+    for s in sites:
+        sid = s.get("id")
+        mesi = []
+        for m in range(12):
+            g = dict(raw[sid][m])
+            if D:
+                w = pesi(m)
+                if sid == D["sede"]:
+                    resto = max(0.0, 1 - sum(w.values()))
+                    g = {k: v * resto for k, v in g.items()}
+                elif w.get(sid):
+                    g = {k: v + w[sid] * raw[D["sede"]][m][k] for k, v in g.items()}
+            g = {k: round(v, 2) for k, v in g.items()}
+            g["fatturato"] = round(arr("revenue", sid, m), 2)
+            g["produzione"] = round(arr("produzione", sid, m), 2)
+            mesi.append(g)
+        out.append({"id": sid, "nome": s.get("name") or "", "mesi": mesi})
+    return jsonify({"anno": d.get("currentYear"), "sedi": out, "voci": voci, "direzione": {"sedeId": dz.get("sedeId")} if dz.get("sedeId") in ids else None})
+
+
 # AlfaDocs → Consuntivo: incassato (= fatturato) e produzione di ogni sede, SOLO nel mese indicato.
 # Salva prima una copia nello storico versioni. Se in una casella c'era un numero scritto a mano diverso, lo segnala.
 # Una casella «rimessa a mano» (bloccata) non viene più sovrascritta in quel mese.
