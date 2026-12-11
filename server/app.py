@@ -1266,6 +1266,8 @@ def appgestione_kpi():
             g = {k: sum(_kpi_var(d, c.get("id"), sid, m) for c in v) for k, v in gruppi.items()}
             g["personale"] = sum(_kpi_fix(d, it.get("id"), sid, m) for it in fix_items if it.get("catId") in stip)
             g["costi"] = fissi + vari
+            g["fissi"] = fissi
+            g["variabili"] = vari
             raw[sid].append(g)
     # sede direzionale: i suoi costi si ripartiscono sulle sedi scelte (stesse regole della pagina Riepilogo)
     dz = d.get("direzione") or {}
