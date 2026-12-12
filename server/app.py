@@ -1317,7 +1317,32 @@ def appgestione_kpi():
         vals = [((d.get("bankBalances") or {}).get(c.get("id")) or {}).get(anno_s) or [] for c in (d.get("bankAccounts") or [])]
         pieni = [v[m] for v in vals if len(v) > m and v[m] not in (None, "") and _num(v[m]) != 0]
         liq.append(round(sum(_num(v[m]) for v in vals if len(v) > m), 2) if pieni else None)
-    return jsonify({"anno": d.get("currentYear"), "sedi": out, "voci": voci, "liquidita": liq, "direzione": {"sedeId": dz.get("sedeId")} if dz.get("sedeId") in ids else None})
+    # benchmark dal Budget (mensile): per sede e per tutta l'azienda. Percentuali sul fatturato di budget, ticket medio e
+    # concretizzazione dagli Incassi (tmv, conv). Margine = (fatturato − costi variabili − costi fissi con ammortamenti) ÷ fatturato.
+    bud = d.get("budget") or {}
+    inc = d.get("incassi") or {}
+    bf = lambda iid, sid: _num(((bud.get("fixed") or {}).get(iid) or {}).get(sid))
+    bv = lambda cid, sid: _num(((bud.get("varPct") or {}).get(cid) or {}).get(sid))
+    def budget_di(ids_):
+        t = {"rev": 0.0, "var": 0.0, "fix": 0.0, "medici": 0.0, "laboratorio": 0.0, "materiale": 0.0, "personale": 0.0, "tmv": 0.0, "conv": 0.0}
+        for sid in ids_:
+            rev = _num((bud.get("revenue") or {}).get(sid))
+            fs = sum(bf(it.get("id"), sid) for it in fix_items)
+            t["fix"] += fs * (1 + _num((bud.get("ammPct") or {}).get(sid)))
+            t["var"] += rev * sum(bv(c.get("id"), sid) for c in var_cats)
+            for k, v in gruppi.items():
+                t[k] += rev * sum(bv(c.get("id"), sid) for c in v)
+            t["personale"] += sum(bf(it.get("id"), sid) for it in fix_items if it.get("catId") in stip)
+            t["rev"] += rev
+            t["tmv"] += rev * _num((inc.get("tmv") or {}).get(sid))
+            t["conv"] += rev * _num((inc.get("conv") or {}).get(sid))
+        r = t["rev"]
+        if not r:
+            return None
+        return {"margine": (r - t["var"] - t["fix"]) / r, "medici": t["medici"] / r, "laboratorio": t["laboratorio"] / r, "materiale": t["materiale"] / r,
+                "personale": t["personale"] / r, "ticket": t["tmv"] / r or None, "conc": t["conv"] / r or None}
+    budget_b = {"sedi": {sid: budget_di([sid]) for sid in ids}, "tot": budget_di(ids)}
+    return jsonify({"anno": d.get("currentYear"), "sedi": out, "voci": voci, "liquidita": liq, "budget": budget_b, "direzione": {"sedeId": dz.get("sedeId")} if dz.get("sedeId") in ids else None})
 
 
 # AlfaDocs → Consuntivo: incassato (= fatturato) e produzione di ogni sede, SOLO nel mese indicato.
