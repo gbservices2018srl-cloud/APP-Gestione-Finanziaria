@@ -567,11 +567,11 @@ function kpi(k, cfr, cfrNome) {
 /* ---------- conto economico riclassificato a colonne ---------- */
 function righeCE(k) {
   return [
-    ['Fatturato', k.fatt, 'key'], ['Costo materie (rim. iniz. + acquisti − rim. finali)', -k.materie], ['Costi produttivi', -k.A.produttivi], ['Costo del personale', -k.A.personale],
-    ['Costi commerciali', -k.A.commerciali], ['Costi amministrativi e generali', -k.A.amministrativi], ['Oneri tributari', -k.A.tributari], ['EBITDA (MOL)', k.ebitda, 'tot'],
-    ['Ammortamenti', -k.A.ammortamenti], ['EBIT (reddito operativo)', k.ebit, 'tot'], ['Oneri finanziari', -k.A.finanziari], ['Proventi finanziari', k.A.provFin],
-    ['Risultato della gestione', k.gestione, 'tot'], ['Altri ricavi e proventi', k.A.altriRic], ['Costi extra gestione', -k.A.extra], ['Utile ante imposte', k.ante, 'tot'],
-    ['Imposte', -k.A.imposte], ['Utile', k.utile, 'key'],
+    ['Fatturato', k.fatt, 'key'], ['Costo materie (rim. iniz. + acquisti − rim. finali)', -k.materie, '', 'c'], ['Costi produttivi', -k.A.produttivi, '', 'c'], ['Costo del personale', -k.A.personale, '', 'c'],
+    ['Costi commerciali', -k.A.commerciali, '', 'c'], ['Costi amministrativi e generali', -k.A.amministrativi, '', 'c'], ['Oneri tributari', -k.A.tributari, '', 'c'], ['EBITDA (MOL)', k.ebitda, 'tot'],
+    ['Ammortamenti', -k.A.ammortamenti, '', 'c'], ['EBIT (reddito operativo)', k.ebit, 'tot'], ['Oneri finanziari', -k.A.finanziari, '', 'c'], ['Proventi finanziari', k.A.provFin],
+    ['Risultato della gestione', k.gestione, 'tot'], ['Altri ricavi e proventi', k.A.altriRic], ['Costi extra gestione', -k.A.extra, '', 'c'], ['Utile ante imposte', k.ante, 'tot'],
+    ['Imposte', -k.A.imposte, '', 'c'], ['Utile', k.utile, 'key'],
   ];
 }
 function tabCE(cols) {
@@ -582,7 +582,9 @@ function tabCE(cols) {
       const x = rr[j] ? rr[j][i][1] : null, f = c.k?.fatt;
       if (c.diff) { const a = rr[c.diff[0]]?.[i][1], b = rr[c.diff[1]]?.[i][1]; const d = a != null && b != null ? a - b : null;
         return `<td class="${d > 0.5 ? 'pos' : d < -0.5 ? 'neg' : ''}">${d == null ? '' : (d > 0 ? '+' : '') + eur(d)}</td>`; }
-      return `<td class="${r[2] ? '' : x < 0 ? '' : ''}">${x == null ? '' : eur(x)}</td>${c.pct ? `<td class="muted">${f ? pct(x / f) : ''}</td>` : ''}`;
+      // i costi si mostrano senza meno (il meno solo se il valore va sotto zero); nei calcoli e negli scostamenti restano sottratti
+      const y = x == null ? null : (r[3] === 'c' ? -x : x);
+      return `<td>${y == null ? '' : eur(y)}</td>${c.pct ? `<td class="muted">${f ? pct(y / f) : ''}</td>` : ''}`;
     }).join('')}</tr>`).join('')}
   </tbody></table></div>`;
 }
