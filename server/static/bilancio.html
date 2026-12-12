@@ -574,7 +574,6 @@ function righeCE(k) {
     ['Imposte', -k.A.imposte, '', 'c'], ['Utile', k.utile, 'key'],
   ];
 }
-// Budget, differenza voce per voce: meno = verde, più = rosso, per tutte le sezioni (ricavi compresi), come chiesto il 12/12
 function tabCE(cols) {
   const rr = cols.map(c => c.k ? righeCE(c.k) : null);
   const ref = rr.find(Boolean); if (!ref) return '';
@@ -662,7 +661,7 @@ function pBudget(S) {
     return `<tr class="${v.nuova ? 'nuova' : ''}"><td><span class="vd" title="${esc(v.codice + ' ' + v.descr)}">${v.nuova ? '<span class="tag new">NUOVA</span> ' : ''}${v.manuale ? '<span class="tag f" title="Creata a mano nel budget">A MANO</span> ' : ''}${esc(v.descr)}</span>${v.manuale ? (ME.admin ? `<button class="btn small danger" data-del-voce="${esc(v.id)}" title="Togli questa voce" style="margin-left:6px;padding:2px 8px">${ic('trash')}</button>` : '') : `<span class="cod">${esc(v.codice)}</span>`}</td>
       <td>${eur(x)}</td><td class="muted">${fbase ? pct(x / fbase) : ''}</td><td class="c">${natTag(v)}</td>
       <td class="l"><select data-bm="${esc(v.id)}" ${ro}>${METODI.filter(m => m[0] !== 'incidenza' || v.area !== 'ricavi').map(m => `<option value="${m[0]}" ${r.metodo === m[0] ? 'selected' : ''}>${m[1]}</option>`).join('')}</select></td>
-      <td>${valIn}</td><td><b>${eur(y)}</b></td><td class="muted">${fb ? pct(y / fb) : ''}</td><td class="${y - x > 0.5 ? 'neg' : y - x < -0.5 ? 'pos' : 'muted'}">${x || y ? (y >= x ? '+' : '') + eur(y - x) : ''}</td></tr>`;
+      <td>${valIn}</td><td><b>${eur(y)}</b></td><td class="muted">${fb ? pct(y / fb) : ''}</td><td class="${/* differenza dal riferimento: meno = verde, più = rosso in tutte le sezioni, ricavi compresi (richiesta del 12/12) */ y - x > 0.5 ? 'neg' : y - x < -0.5 ? 'pos' : 'muted'}">${x || y ? (y >= x ? '+' : '') + eur(y - x) : ''}</td></tr>`;
   }, (a, vs) => { const x = vs.reduce((s, v) => s + base(v.id), 0), y = vs.reduce((s, v) => s + (S.bud[v.id] || 0), 0);
     return `<tr class="tot"><td>Totale ${a.l.toLowerCase()}</td><td>${eur(x)}</td><td>${fbase ? pct(x / fbase) : ''}</td><td></td><td></td><td></td><td>${eur(y)}</td><td>${fb ? pct(y / fb) : ''}</td><td>${(y >= x ? '+' : '') + eur(y - x)}</td></tr>`; })}
   </tbody></table></div></div>
