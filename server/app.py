@@ -1310,7 +1310,14 @@ def appgestione_kpi():
             g["produzione"] = round(arr("produzione", sid, m), 2)
             mesi.append(g)
         out.append({"id": sid, "nome": s.get("name") or "", "mesi": mesi})
-    return jsonify({"anno": d.get("currentYear"), "sedi": out, "voci": voci, "direzione": {"sedeId": dz.get("sedeId")} if dz.get("sedeId") in ids else None})
+    # liquidità di tutta l'azienda: somma dei saldi dei conti correnti di ogni mese (None se il mese non è compilato)
+    anno_s = str(d.get("currentYear"))
+    liq = []
+    for m in range(12):
+        vals = [((d.get("bankBalances") or {}).get(c.get("id")) or {}).get(anno_s) or [] for c in (d.get("bankAccounts") or [])]
+        pieni = [v[m] for v in vals if len(v) > m and v[m] not in (None, "") and _num(v[m]) != 0]
+        liq.append(round(sum(_num(v[m]) for v in vals if len(v) > m), 2) if pieni else None)
+    return jsonify({"anno": d.get("currentYear"), "sedi": out, "voci": voci, "liquidita": liq, "direzione": {"sedeId": dz.get("sedeId")} if dz.get("sedeId") in ids else None})
 
 
 # AlfaDocs → Consuntivo: incassato (= fatturato) e produzione di ogni sede, SOLO nel mese indicato.
