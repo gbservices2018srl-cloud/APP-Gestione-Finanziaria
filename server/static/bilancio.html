@@ -483,7 +483,9 @@ function kCruscotto(S) {
   const k = { consuntivo: S.cons, budget: S.budget, proiezione: S.pro }[SCEN];
   const cfr = SCEN === 'consuntivo' ? [S.budAl, `budget al ${dIt(S.c?.al)}`] : SCEN === 'proiezione' ? [S.budget, 'budget'] : [S.base, `consuntivo ${D.base?.anno}`];
   const chiave = { consuntivo: S.c && 'c:' + S.c.id, budget: 'b:' + S.anno, proiezione: S.c && 'p:' + S.c.id, base: D.base && 'r:' + D.base.anno };
-  const es = n => (chiave[n] && +(D.eseguito || {})[chiave[n]]) || 0;
+  const scritto = n => (chiave[n] && +(D.eseguito || {})[chiave[n]]) || 0;
+  // proiezione: se non è scritto a mano, l'eseguito a fine anno segue il consuntivo (stesso rapporto eseguito/fatturato)
+  const es = n => scritto(n) || (n === 'proiezione' && scritto('consuntivo') && S.cons?.fatt && S.pro ? scritto('consuntivo') / S.cons.fatt * S.pro.fatt : 0);
   if (BASEC !== 'eseg') return { k, cfr, chiave, es };
   // confronto: il budget alla data del consuntivo prende l'eseguito del budget in proporzione al periodo
   const esCfr = SCEN === 'consuntivo' ? es('budget') * (S.f || 0) : SCEN === 'proiezione' ? es('budget') : es('base');
@@ -633,10 +635,11 @@ function pCruscotto(S) {
   // eseguito (produzione) di ogni scenario, scritto a mano: consuntivo scelto, budget dell'anno, proiezione, consuntivo di riferimento
   const KC = kCruscotto(S), k = KC.k, cfr = KC.cfr, chiave = KC.chiave, es = n => BASEC === 'eseg' ? KC.es(n) : 0;
   const nomeScen = { consuntivo: S.c ? `consuntivo al ${dIt(S.c.al)}` : 'consuntivo', budget: `budget ${S.anno}`, proiezione: 'proiezione a fine anno' }[SCEN];
-  const esVal = chiave[SCEN] ? (D.eseguito || {})[chiave[SCEN]] : null;
+  const esVal = chiave[SCEN] ? ((D.eseguito || {})[chiave[SCEN]] ?? (SCEN === 'proiezione' && KC.es('proiezione') ? Math.round(KC.es('proiezione')) : null)) : null;
+  const esStima = SCEN === 'proiezione' && chiave[SCEN] && (D.eseguito || {})[chiave[SCEN]] == null && esVal;
   const baseBox = `<div class="basebox noprint"><span class="seg2"><span>Rapporti su</span><button class="${BASEC === 'fatt' ? 'on' : ''}" data-basec="fatt">Fatturato</button><button class="${BASEC === 'eseg' ? 'on' : ''}" data-basec="eseg">Eseguito</button></span>
     ${BASEC === 'eseg' ? (ESEG_EDIT && ME.admin ? `<label class="eseg">Eseguito ${esc(nomeScen)} <input inputmode="decimal" id="esegIn" value="${esVal != null ? esc(nf0.format(esVal)) : ''}" placeholder="es. 3.900.000"> €</label><button class="btn small" data-esegsalva="${esc(chiave[SCEN] || '')}">Salva</button>`
-      : `<span class="eseg">${esVal ? `Eseguito ${esc(nomeScen)}: <b>${eur(+esVal)}</b>` : `<span class="neg">Manca l'eseguito del ${esc(nomeScen)}: i rapporti restano sul fatturato</span>`}</span>${ME.admin ? `<button class="btn small" data-esegmod>${esVal ? 'Cambia valore' : 'Segna il valore'}</button>` : ''}`) : ''}</div>`;
+      : `<span class="eseg">${esVal ? `Eseguito ${esc(nomeScen)}: <b>${eur(+esVal)}</b>${esStima ? ' <span class="muted">(stima dal consuntivo, puoi scriverlo tu)</span>' : ''}` : `<span class="neg">Manca l'eseguito del ${esc(nomeScen)}: i rapporti restano sul fatturato</span>`}</span>${ME.admin ? `<button class="btn small" data-esegmod>${esVal ? 'Cambia valore' : 'Segna il valore'}</button>` : ''}`) : ''}</div>`;
   return `<h1 class="pagetitle">Cruscotto KPI</h1><p class="pagesub">I numeri chiave del controllo di gestione: costi fissi e variabili, break even point, EBITDA e utile. Scegli se guardare il consuntivo, il budget o la proiezione a fine anno.</p>
   ${!D.base || !D.consuntivi.length ? vuoto() : ''}
   ${D.base ? `<div class="scen"><div class="chips">${opz.map(o => `<button class="chip ${SCEN === o[0] ? 'on' : ''}" data-scen="${o[0]}">${o[1]}</button>`).join('')}</div>
@@ -656,7 +659,7 @@ function pCruscotto(S) {
     { t: `Budget ${S.anno}`, k: conEseguito(S.budget, es('budget')) || S.budget, pct: true },
     S.cons && { t: `Consuntivo al ${dIt(S.c.al)}`, k: conEseguito(S.cons, es('consuntivo')) || S.cons, pct: true },
     S.pro && { t: 'Proiezione fine anno', k: conEseguito(S.pro, es('proiezione')) || S.pro, pct: true },
-  ].filter(Boolean))}</div>` : ''}`;
+  ].filter(Boolean).filter(c => BASEC !== 'eseg' || c.k.eseg))}</div>` : ''}`;
 }
 
 const METODI = [['auto', 'Automatico'], ['uguale', 'Come anno prec.'], ['perc', '± % su anno prec.'], ['importo', 'Importo'], ['incidenza', '% sul fatturato'], ['zero', 'Azzera']];
