@@ -460,7 +460,11 @@ function calcola(val, periodo) {
     if (v.natura === 'V') variabili += segno * x;
     else { fissi += segno * x; if (v.natura !== 'F') { nonClass += x; nonClassN++; } }
   }
-  const fatt = A.ricavi, materie = A.rimIn + A.acquisti - A.rimFin;
+  return derivati(A, fissi, variabili, nonClass, nonClassN, periodo, A.ricavi);
+}
+// indicatori a partire dai totali per area; «fatt» è la base dei conti: il fatturato del bilancio o l'eseguito (produzione)
+function derivati(A, fissi, variabili, nonClass, nonClassN, periodo, fatt) {
+  const materie = A.rimIn + A.acquisti - A.rimFin;
   const ebitda = fatt - (materie + A.produttivi + A.personale + A.commerciali + A.amministrativi + A.tributari);
   const ebit = ebitda - A.ammortamenti;
   const gestione = ebit - A.finanziari + A.provFin;
@@ -471,6 +475,19 @@ function calcola(val, periodo) {
   const anno = periodo?.anno || +D.budget.anno || new Date().getFullYear();
   return { A, fatt, materie, ebitda, ebit, gestione, ante, utile, fissi, variabili, mdc, mdcPct, bep, bepPct, nonClass, nonClassN,
     dataBep: isFinite(bepPct) && bepPct <= 1 ? dataDaFrazione(anno, bepPct) : null, anno, periodo };
+}
+// lo stesso scenario rifatto con l'eseguito al posto del fatturato (tutti gli indici cambiano)
+const conEseguito = (k, es) => k && es > 0 ? { ...derivati(k.A, k.fissi, k.variabili, k.nonClass, k.nonClassN, k.periodo, es), eseg: true } : null;
+// scenario mostrato nel Cruscotto e suo confronto, con l'eseguito se scelto «Rapporti su: Eseguito»
+function kCruscotto(S) {
+  const k = { consuntivo: S.cons, budget: S.budget, proiezione: S.pro }[SCEN];
+  const cfr = SCEN === 'consuntivo' ? [S.budAl, `budget al ${dIt(S.c?.al)}`] : SCEN === 'proiezione' ? [S.budget, 'budget'] : [S.base, `consuntivo ${D.base?.anno}`];
+  const chiave = { consuntivo: S.c && 'c:' + S.c.id, budget: 'b:' + S.anno, proiezione: S.c && 'p:' + S.c.id, base: D.base && 'r:' + D.base.anno };
+  const es = n => (chiave[n] && +(D.eseguito || {})[chiave[n]]) || 0;
+  if (BASEC !== 'eseg') return { k, cfr, chiave, es };
+  // confronto: il budget alla data del consuntivo prende l'eseguito del budget in proporzione al periodo
+  const esCfr = SCEN === 'consuntivo' ? es('budget') * (S.f || 0) : SCEN === 'proiezione' ? es('budget') : es('base');
+  return { k: es(SCEN) ? conEseguito(k, es(SCEN)) : k, cfr: [es(SCEN) && esCfr ? conEseguito(cfr[0], esCfr) : null, cfr[1]], chiave, es, manca: !es(SCEN) };
 }
 // i tre scenari usati in tutte le pagine
 function scenari() {
@@ -553,23 +570,23 @@ function delta(a, b, buonoSeSale = true) {
   const d = (a - b) / Math.abs(b), good = buonoSeSale ? d >= 0 : d <= 0;
   return ` <span class="d ${Math.abs(d) < 0.005 ? 'flat' : good ? 'good' : 'bad'}">${d >= 0 ? '▲' : '▼'} ${nf1.format(Math.abs(d * 100))}%</span>`;
 }
-function kpi(k, cfr, cfrNome, den) {
+function kpi(k, cfr, cfrNome) {
   if (!k) return '';
-  // den = { v: valore su cui fare i rapporti, t: 'del fatturato' / 'dell'eseguito' } (predefinito: fatturato del bilancio)
-  const D0 = den && den.v ? den : { v: k.fatt, t: 'del fatturato', s: 'sul fatturato' };
-  const inc = x => D0.v ? x / D0.v : 0;
+  // con l'eseguito (k.eseg) tutti gli indici sono già rifatti sull'eseguito: cambiano solo le parole
+  const D0 = k.eseg ? { t: 'dell\'eseguito', s: 'sull\'eseguito', n: 'Eseguito', w: 'l\'eseguito' } : { t: 'del fatturato', s: 'sul fatturato', n: 'Fatturato', w: 'il fatturato' };
+  const inc = x => k.fatt ? x / k.fatt : 0;
   const bepTxt = !isFinite(k.bep) ? '<span class="neg">Margine di contribuzione negativo: il pareggio non si raggiunge</span>'
-    : k.bepPct <= 1 ? `pari al <b>${pct(den && den.v ? inc(k.bep) : k.bepPct)}</b> ${D0.t} · ${k.dataBep <= (k.periodo?.al || new Date().toISOString().slice(0, 10)) ? 'raggiunto' : 'previsto'} il <b>${dIt(k.dataBep)}</b>` : `<span class="neg">oltre il fatturato: mancano ${eur(k.bep - k.fatt)} di fatturato</span>`;
+    : k.bepPct <= 1 ? `pari al <b>${pct(k.bepPct)}</b> ${D0.t} · ${k.dataBep <= (k.periodo?.al || new Date().toISOString().slice(0, 10)) ? 'raggiunto' : 'previsto'} il <b>${dIt(k.dataBep)}</b>` : `<span class="neg">oltre ${D0.w}: mancano ${eur(k.bep - k.fatt)} di ${D0.n.toLowerCase()}</span>`;
   const margine = isFinite(k.bepPct) ? 1 - k.bepPct : null;
   const fBar = isFinite(k.bep) ? Math.min(100, k.fatt / Math.max(k.fatt, k.bep) * 100) : 0, bBar = isFinite(k.bep) ? Math.min(100, k.bep / Math.max(k.fatt, k.bep) * 100) : 100;
   const cf = cfr ? `<span class="muted"> vs ${esc(cfrNome)}</span>` : '';
   return `<div class="cru-grid">
-    <div class="cru" style="--c:var(--teal)"><span class="l">Fatturato</span><span class="v">${eur(k.fatt)}</span><span class="s">${cfr ? delta(k.fatt, cfr.fatt) + cf : 'ricavi delle prestazioni'}</span></div>
+    <div class="cru" style="--c:var(--teal)"><span class="l">${D0.n}</span><span class="v">${eur(k.fatt)}</span><span class="s">${cfr ? delta(k.fatt, cfr.fatt) + cf : k.eseg ? 'produzione eseguita' : 'ricavi delle prestazioni'}</span></div>
     <div class="cru" style="--c:var(--navy-2)"><span class="l">Costi fissi</span><span class="v">${eur(k.fissi)}</span><span class="s">incidenza <b>${pct(inc(k.fissi))}</b> ${D0.s}${cfr ? delta(k.fissi, cfr.fissi, false) : ''}${k.nonClassN ? `<br><span class="neg">${k.nonClassN} voci non classificate (contate come fisse)</span>` : ''}</span></div>
     <div class="cru" style="--c:var(--purple)"><span class="l">Costi variabili</span><span class="v">${eur(k.variabili)}</span><span class="s">incidenza <b>${pct(inc(k.variabili))}</b> ${D0.s}${cfr ? delta(k.variabili, cfr.variabili, false) : ''}</span></div>
-    <div class="cru" style="--c:#7fb6bf"><span class="l">Margine di contribuzione</span><span class="v">${eur(k.mdc)}</span><span class="s"><b>${pct(den && den.v ? inc(k.mdc) : k.mdcPct)}</b> ${D0.t}: quanto resta di ogni € incassato per coprire i fissi</span></div>
+    <div class="cru" style="--c:#7fb6bf"><span class="l">Margine di contribuzione</span><span class="v">${eur(k.mdc)}</span><span class="s"><b>${pct(k.mdcPct)}</b> ${D0.t}: quanto resta di ogni € incassato per coprire i fissi</span></div>
     <div class="cru big" style="--c:var(--amber)"><span class="l">Break even point</span><span class="v">${isFinite(k.bep) ? eur(k.bep) : '—'}</span><span class="s">${bepTxt}</span>
-      ${isFinite(k.bep) ? `<div class="meter" aria-hidden="true"><i style="width:${fBar}%"></i><b style="left:calc(${bBar}% - 1px)"></b><em style="left:${bBar}%">pareggio</em></div><span class="s" style="margin-top:12px">${margine != null && margine > 0 ? `Margine di sicurezza <b>${pct(margine)}</b>: il fatturato può scendere di ${eur(k.fatt - k.bep)} prima di andare in perdita` : 'Fatturato sotto il pareggio'}</span>` : ''}</div>
+      ${isFinite(k.bep) ? `<div class="meter" aria-hidden="true"><i style="width:${fBar}%"></i><b style="left:calc(${bBar}% - 1px)"></b><em style="left:${bBar}%">pareggio</em></div><span class="s" style="margin-top:12px">${margine != null && margine > 0 ? `Margine di sicurezza <b>${pct(margine)}</b>: ${D0.w} può scendere di ${eur(k.fatt - k.bep)} prima di andare in perdita` : `${D0.n} sotto il pareggio`}</span>` : ''}</div>
     <div class="cru" style="--c:var(--green)"><span class="l">EBITDA</span><span class="v ${k.ebitda < 0 ? 'neg' : ''}">${eur(k.ebitda)}</span><span class="s"><b>${pct(inc(k.ebitda))}</b> ${D0.t}${cfr ? delta(k.ebitda, cfr.ebitda) : ''}<br>EBIT ${eur(k.ebit)}</span></div>
     <div class="cru" style="--c:${k.utile >= 0 ? 'var(--green)' : 'var(--red)'}"><span class="l">Utile</span><span class="v ${k.utile >= 0 ? 'pos' : 'neg'}">${eur(k.utile)}</span><span class="s"><b>${pct(inc(k.utile))}</b> ${D0.t}${cfr ? delta(k.utile, cfr.utile) : ''}<br>ante imposte ${eur(k.ante)}</span></div>
   </div>`;
@@ -578,7 +595,7 @@ function kpi(k, cfr, cfrNome, den) {
 /* ---------- conto economico riclassificato a colonne ---------- */
 function righeCE(k) {
   return [
-    ['Fatturato', k.fatt, 'key'], ['Costo materie (rim. iniz. + acquisti − rim. finali)', -k.materie, '', 'c'], ['Costi produttivi', -k.A.produttivi, '', 'c'], ['Costo del personale', -k.A.personale, '', 'c'],
+    [k.eseg ? 'Eseguito' : 'Fatturato', k.fatt, 'key'], ['Costo materie (rim. iniz. + acquisti − rim. finali)', -k.materie, '', 'c'], ['Costi produttivi', -k.A.produttivi, '', 'c'], ['Costo del personale', -k.A.personale, '', 'c'],
     ['Costi commerciali', -k.A.commerciali, '', 'c'], ['Costi amministrativi e generali', -k.A.amministrativi, '', 'c'], ['Oneri tributari', -k.A.tributari, '', 'c'], ['EBITDA (MOL)', k.ebitda, 'tot'],
     ['Ammortamenti', -k.A.ammortamenti, '', 'c'], ['EBIT (reddito operativo)', k.ebit, 'tot'], ['Oneri finanziari', -k.A.finanziari, '', 'c'], ['Proventi finanziari', k.A.provFin],
     ['Risultato della gestione', k.gestione, 'tot'], ['Altri ricavi e proventi', k.A.altriRic], ['Costi extra gestione', -k.A.extra, '', 'c'], ['Utile ante imposte', k.ante, 'tot'],
@@ -588,9 +605,9 @@ function righeCE(k) {
 function tabCE(cols) {
   const rr = cols.map(c => c.k ? righeCE(c.k) : null);
   const ref = rr.find(Boolean); if (!ref) return '';
-  return `<div class="table-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Conto economico riclassificato</th>${cols.map(c => `<th>${c.t}</th>${c.pct ? `<th>% ${c.den ? 'esegu.' : 'fatt.'}</th>` : ''}`).join('')}</tr></thead><tbody>
+  return `<div class="table-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Conto economico riclassificato</th>${cols.map(c => `<th>${c.t}${c.k?.eseg ? ' <small>(su eseguito)</small>' : ''}</th>${c.pct ? `<th>% ${c.k?.eseg ? 'esegu.' : 'fatt.'}</th>` : ''}`).join('')}</tr></thead><tbody>
     ${ref.map((r, i) => `<tr class="${r[2] || ''}"><td>${r[0]}</td>${cols.map((c, j) => {
-      const x = rr[j] ? rr[j][i][1] : null, f = c.den || c.k?.fatt;
+      const x = rr[j] ? rr[j][i][1] : null, f = c.k?.fatt;
       if (c.diff) { const a = rr[c.diff[0]]?.[i][1], b = rr[c.diff[1]]?.[i][1]; const d = a != null && b != null ? a - b : null;
         return `<td class="${d > 0.5 ? 'pos' : d < -0.5 ? 'neg' : ''}">${d == null ? '' : (d > 0 ? '+' : '') + eur(d)}</td>`; }
       // i costi si mostrano senza meno (il meno solo se il valore va sotto zero); nei calcoli e negli scostamenti restano sottratti
@@ -613,12 +630,8 @@ function vuoto() {
 function pCruscotto(S) {
   const opz = [['consuntivo', S.c ? `Consuntivo al ${dIt(S.c.al)}` : 'Consuntivo', !!S.cons], ['budget', `Budget ${S.anno}`, !!D.base], ['proiezione', 'Proiezione a fine anno', !!S.cons]].filter(o => o[2]);
   if (!opz.find(o => o[0] === SCEN)) SCEN = opz[0]?.[0] || 'budget';
-  const k = { consuntivo: S.cons, budget: S.budget, proiezione: S.pro }[SCEN];
-  const cfr = SCEN === 'consuntivo' ? [S.budAl, `budget al ${dIt(S.c?.al)}`] : SCEN === 'proiezione' ? [S.budget, 'budget'] : [S.base, `consuntivo ${D.base?.anno}`];
   // eseguito (produzione) di ogni scenario, scritto a mano: consuntivo scelto, budget dell'anno, proiezione, consuntivo di riferimento
-  const chiave = { consuntivo: S.c && 'c:' + S.c.id, budget: 'b:' + S.anno, proiezione: S.c && 'p:' + S.c.id, base: D.base && 'r:' + D.base.anno };
-  const es = n => (BASEC === 'eseg' && chiave[n] && +(D.eseguito || {})[chiave[n]]) || 0;
-  const den = es(SCEN) ? { v: es(SCEN), t: 'dell\'eseguito', s: 'sull\'eseguito' } : null;
+  const KC = kCruscotto(S), k = KC.k, cfr = KC.cfr, chiave = KC.chiave, es = n => BASEC === 'eseg' ? KC.es(n) : 0;
   const nomeScen = { consuntivo: S.c ? `consuntivo al ${dIt(S.c.al)}` : 'consuntivo', budget: `budget ${S.anno}`, proiezione: 'proiezione a fine anno' }[SCEN];
   const esVal = chiave[SCEN] ? (D.eseguito || {})[chiave[SCEN]] : null;
   const baseBox = `<div class="basebox noprint"><span class="seg2"><span>Rapporti su</span><button class="${BASEC === 'fatt' ? 'on' : ''}" data-basec="fatt">Fatturato</button><button class="${BASEC === 'eseg' ? 'on' : ''}" data-basec="eseg">Eseguito</button></span>
@@ -630,19 +643,19 @@ function pCruscotto(S) {
     <span class="row"><span class="when">${SCEN === 'consuntivo' && S.c ? `Periodo ${dIt(S.c.dal)} → ${dIt(S.c.al)} · ${pct(S.f)} dell'anno` : SCEN === 'proiezione' ? `Stima al 31 dic ${S.c?.anno} · metodo «${({ misto: 'misto', andamento: 'andamento attuale', budget: 'budget restante' })[D.proiezione || 'misto']}»` : `Anno ${S.anno}`}</span>
     <button class="btn small noprint" data-print>${ic('print')}Stampa</button></span></div>
   ${baseBox}
-  ${kpi(k, cfr[0], cfr[1], den)}
+  ${kpi(k, cfr[0], cfr[1])}
   ${(() => { const B = bilanciSP(); if (!B.length) return ''; const b = B[0];
     return `<div class="card" style="margin-top:18px;display:flex;align-items:center;gap:18px;flex-wrap:wrap">${badge(b.r)}<div style="flex:1;min-width:220px"><div class="muted" style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em">Rating creditizio · ${esc(b.titolo)}</div>
       <div style="font-family:var(--font-brand);font-weight:700;color:var(--navy);font-size:17px;margin:2px 0 8px">${b.r.liv[0]} · ${b.r.liv[1].toLowerCase()} (${b.r.tot}/12)</div>${scala(b.r)}</div>${b.r.dscr != null ? `<div style="text-align:center;min-width:110px"><div class="muted" style="font-size:11px;font-weight:800;text-transform:uppercase">DSCR</div><div style="font-family:var(--font-brand);font-size:28px;font-weight:800;color:${fasciaDscr(b.r.dscr).c}">${nf2.format(b.r.dscr)}</div><div style="font-size:12px;font-weight:700;color:${fasciaDscr(b.r.dscr).c}">${fasciaDscr(b.r.dscr).l}</div></div>` : ''}<button class="btn small" data-pag="rating">Apri il rating</button></div>`; })()}
   <div class="charts" style="margin-top:18px">
     <div class="card" style="margin:0"><h2>Punto di pareggio</h2><p class="muted" style="font-size:12.5px;margin:-4px 0 8px">Clicca una linea per vedere i valori; clicca il riquadro per aprire le voci da cui nasce.</p><div class="chartbox"><canvas id="chBep"></canvas></div></div>
-    <div class="card" style="margin:0"><h2>Dal fatturato all'utile</h2><p class="muted" style="font-size:12.5px;margin:-4px 0 8px">Clicca una barra per vedere i valori; clicca il riquadro per aprire le voci di quel gruppo.</p><div class="chartbox"><canvas id="chCascata"></canvas></div></div>
+    <div class="card" style="margin:0"><h2>${k?.eseg ? 'Dall\'eseguito' : 'Dal fatturato'} all'utile</h2><p class="muted" style="font-size:12.5px;margin:-4px 0 8px">Clicca una barra per vedere i valori; clicca il riquadro per aprire le voci di quel gruppo.</p><div class="chartbox"><canvas id="chCascata"></canvas></div></div>
   </div>
   <div class="card" style="margin-top:18px"><h2>Confronto</h2>${tabCE([
-    S.base && { t: `Consuntivo ${D.base.anno}`, k: S.base, pct: true, den: es('base') },
-    { t: `Budget ${S.anno}`, k: S.budget, pct: true, den: es('budget') },
-    S.cons && { t: `Consuntivo al ${dIt(S.c.al)}`, k: S.cons, pct: true, den: es('consuntivo') },
-    S.pro && { t: 'Proiezione fine anno', k: S.pro, pct: true, den: es('proiezione') },
+    S.base && { t: `Consuntivo ${D.base.anno}`, k: conEseguito(S.base, es('base')) || S.base, pct: true },
+    { t: `Budget ${S.anno}`, k: conEseguito(S.budget, es('budget')) || S.budget, pct: true },
+    S.cons && { t: `Consuntivo al ${dIt(S.c.al)}`, k: conEseguito(S.cons, es('consuntivo')) || S.cons, pct: true },
+    S.pro && { t: 'Proiezione fine anno', k: conEseguito(S.pro, es('proiezione')) || S.pro, pct: true },
   ].filter(Boolean))}</div>` : ''}`;
 }
 
@@ -910,7 +923,8 @@ function vaiAlDato(aree, filtro) {
 function puntatore(e, els, ch) { ch.canvas.style.cursor = els.length ? 'pointer' : 'default'; }
 function disegnaGrafici(S) {
   if (PAGE !== 'cruscotto' || !window.Chart) return;
-  const k = { consuntivo: S.cons, budget: S.budget, proiezione: S.pro }[SCEN]; if (!k) return;
+  const k = kCruscotto(S).k; if (!k) return;
+  const NF = k.eseg ? 'Eseguito' : 'Fatturato';
   Chart.defaults.locale = 'it-IT'; Chart.defaults.font.family = "'Nunito Sans', sans-serif"; Chart.defaults.color = '#655a6b';
   const cb = $('#chBep');
   if (cb && k.fatt > 0) {
@@ -922,7 +936,7 @@ function disegnaGrafici(S) {
       { label: 'Costi fissi', data: pts(() => k.fissi), borderColor: '#5A3D68', borderDash: [6, 5], borderWidth: 2, pointRadius: 0 },
     ];
     if (isFinite(k.bep)) ds.push({ label: 'Pareggio', data: [{ x: k.bep, y: k.bep }], pointRadius: 8, pointBackgroundColor: '#D4A017', pointBorderColor: '#fff', pointBorderWidth: 2, showLine: false, borderColor: '#D4A017' });
-    ds.push({ label: 'Fatturato attuale', data: [{ x: k.fatt, y: 0 }, { x: k.fatt, y: Math.max(k.fatt, k.fissi + vp * k.fatt) }], borderColor: 'rgba(36,26,41,.35)', borderWidth: 1.5, borderDash: [3, 4], pointRadius: 0 });
+    ds.push({ label: NF + ' attuale', data: [{ x: k.fatt, y: 0 }, { x: k.fatt, y: Math.max(k.fatt, k.fissi + vp * k.fatt) }], borderColor: 'rgba(36,26,41,.35)', borderWidth: 1.5, borderDash: [3, 4], pointRadius: 0 });
     CHARTS.push(new Chart(cb, { type: 'scatter', data: { datasets: ds.map(d => ({ showLine: true, fill: false, tension: 0, ...d })) },
       options: { responsive: true, maintainAspectRatio: false, animation: { duration: 500 },
         interaction: { mode: 'nearest', intersect: false }, onHover: puntatore,
@@ -931,24 +945,24 @@ function disegnaGrafici(S) {
           else if (l === 'Costi totali') vaiAlDato(AREE.filter(a => a.natura).map(a => a.k), 'tutte');
           else if (l === 'Pareggio') vaiAlDato('ce');
           else vaiAlDato('ricavi', 'tutte'); },
-        plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, usePointStyle: true } }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${eurS(c.parsed.y)} (fatturato ${eurS(c.parsed.x)})` } } },
-        scales: { x: { type: 'linear', min: 0, max, title: { display: true, text: 'Fatturato' }, ticks: { callback: v => eurS(v) }, grid: { color: '#f0edf1' } },
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, usePointStyle: true } }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${eurS(c.parsed.y)} (${NF.toLowerCase()} ${eurS(c.parsed.x)})` } } },
+        scales: { x: { type: 'linear', min: 0, max, title: { display: true, text: NF }, ticks: { callback: v => eurS(v) }, grid: { color: '#f0edf1' } },
           y: { min: 0, ticks: { callback: v => eurS(v) }, grid: { color: '#f0edf1' } } } } }));
   }
   const cc = $('#chCascata');
   if (cc) {
-    const passi = [['Fatturato', k.fatt, 't'], ['Materie', -k.materie], ['Produttivi', -k.A.produttivi], ['Personale', -k.A.personale], ['Commerciali', -k.A.commerciali],
+    const passi = [[NF, k.fatt, 't'], ['Materie', -k.materie], ['Produttivi', -k.A.produttivi], ['Personale', -k.A.personale], ['Commerciali', -k.A.commerciali],
       ['Amministrativi', -k.A.amministrativi], ['Tributari', -k.A.tributari], ['EBITDA', k.ebitda, 't'], ['Ammortamenti', -k.A.ammortamenti],
       ['Finanziari', -k.A.finanziari + k.A.provFin], ['Extra', k.A.altriRic - k.A.extra], ['Imposte', -k.A.imposte], ['Utile', k.utile, 't']];
     let cur = 0; const data = [], col = [];
     for (const [l, v, t] of passi) {
-      if (t) { data.push([0, v]); cur = v; col.push(l === 'Fatturato' ? '#2F8F9E' : v >= 0 ? '#3f8f5c' : '#c0483f'); }
+      if (t) { data.push([0, v]); cur = v; col.push(l === NF ? '#2F8F9E' : v >= 0 ? '#3f8f5c' : '#c0483f'); }
       else { data.push([cur, cur + v]); cur += v; col.push(v >= 0 ? '#7fb6bf' : '#d9a39c'); }
     }
     CHARTS.push(new Chart(cc, { type: 'bar', data: { labels: passi.map(p => p[0]), datasets: [{ data, backgroundColor: col, borderRadius: 5, borderSkipped: false }] },
       options: { responsive: true, maintainAspectRatio: false, animation: { duration: 500 },
         interaction: { mode: 'index', intersect: false }, onHover: puntatore,
-        onClick: (e, els) => { if (!els.length) return; const mappa = { Fatturato: 'ricavi', Materie: ['rimIn', 'acquisti', 'rimFin'], Produttivi: 'produttivi', Personale: 'personale',
+        onClick: (e, els) => { if (!els.length) return; const mappa = { Fatturato: 'ricavi', Eseguito: 'ricavi', Materie: ['rimIn', 'acquisti', 'rimFin'], Produttivi: 'produttivi', Personale: 'personale',
             Commerciali: 'commerciali', Amministrativi: 'amministrativi', Tributari: 'tributari', EBITDA: 'ce', Ammortamenti: 'ammortamenti', Finanziari: ['finanziari', 'provFin'],
             Extra: ['altriRic', 'extra'], Imposte: 'imposte', Utile: 'ce' };
           vaiAlDato(mappa[passi[els[0].index][0]], 'tutte'); },
