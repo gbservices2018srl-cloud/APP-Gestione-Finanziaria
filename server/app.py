@@ -1200,6 +1200,7 @@ def appgestione_consuntivo():
         sedi.append({"id": sid, "nome": s.get("name") or "", "fatturato": fatt, "target": target,
                      "finanziamenti": fin_mesi[mese - 1] if fin_mesi else None,
                      "finanziamentiMesi": fin_mesi, "fatturatoMesi": fatt_mesi,
+                     "fatturatoDicPrec": _fatt_dic_prec(d, sid, anno_corrente) if anno == anno_corrente else None,
                      "materialePct": _num((var_pct.get(cat_mat.get("id")) or {}).get(sid)) if cat_mat else None,
                      "materialeMesi": [_cons_var_mese(d, cat_mat, sid, m) for m in range(12)] if (cat_mat and anno == anno_corrente) else None,
                      "produzioneMesi": [_num(((d.get("consuntivo") or {}).get("produzione") or {}).get(sid, [])[m]) if len(((d.get("consuntivo") or {}).get("produzione") or {}).get(sid, [])) > m else 0.0 for m in range(12)] if anno == anno_corrente else None})
@@ -1233,6 +1234,15 @@ def _kpi_var(d, cid, sid, m):
 def _kpi_fix(d, iid, sid, m):
     arr = (((d.get("consuntivo") or {}).get("fixed") or {}).get(iid) or {}).get(sid) or []
     return _num(arr[m]) if len(arr) > m else 0.0
+
+
+def _fatt_dic_prec(d, sid, anno):
+    """Fatturato di dicembre dell'anno prima (dalle Statistiche storiche), per la % di produzione di gennaio."""
+    for y in d.get("statsYears") or []:
+        if str(y.get("year")) == str(anno - 1):
+            arr = (y.get("revenue") or {}).get(sid) or []
+            return _num(arr[11]) if len(arr) > 11 else None
+    return None
 
 
 @app.route("/api/_appgestione/kpi", methods=["GET"])
@@ -1309,7 +1319,7 @@ def appgestione_kpi():
             g["fatturato"] = round(arr("revenue", sid, m), 2)
             g["produzione"] = round(arr("produzione", sid, m), 2)
             mesi.append(g)
-        out.append({"id": sid, "nome": s.get("name") or "", "mesi": mesi})
+        out.append({"id": sid, "nome": s.get("name") or "", "mesi": mesi, "fattDicPrec": _fatt_dic_prec(d, sid, int(d.get("currentYear") or 0))})
     # liquidità di tutta l'azienda: somma dei saldi dei conti correnti di ogni mese (None se il mese non è compilato)
     anno_s = str(d.get("currentYear"))
     liq = []
