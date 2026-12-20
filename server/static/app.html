@@ -3092,6 +3092,14 @@ c2.appendChild(el('div','help-tip','Clicca una fetta per vedere i valori; clicca
 var chart2 = el('div','chart-wrap'); var cv2=document.createElement('canvas'); chart2.appendChild(cv2); c2.appendChild(chart2);
 two.appendChild(c2);
 main.appendChild(two);
+var twoB = el('div','two-col');
+var cU = el('div','card'); cU.appendChild(el('h2',null,'Andamento utile finanziario annuale'));
+cU.appendChild(el('div','help-tip','Risultato del mese (dal Consuntivo). Clicca un punto per vedere il valore; clicca il riquadro per aprire quel mese nel consuntivo.'));
+var chartU = el('div','chart-wrap'); var cvU=document.createElement('canvas'); chartU.appendChild(cvU); cU.appendChild(chartU); twoB.appendChild(cU);
+var cL = el('div','card'); cL.appendChild(el('h2',null,'Andamento liquidit\u00e0 annuale'));
+cL.appendChild(el('div','help-tip','Somma dei saldi dei conti correnti, mese per mese. Clicca un punto per vedere il valore; clicca il riquadro per aprire quel mese nei conti correnti.'));
+var chartL = el('div','chart-wrap'); var cvL=document.createElement('canvas'); chartL.appendChild(cvL); cL.appendChild(chartL); twoB.appendChild(cL);
+main.appendChild(twoB);
 var c3 = el('div','card'); c3.appendChild(el('h2',null,'Budget annuo per sede (costi fissi)'));
 c3.appendChild(el('div','help-tip','Clicca una colonna per vedere i valori; clicca il riquadro per aprire Budget costi di quella sede.'));
 var chart3 = el('div','chart-wrap'); var cv3=document.createElement('canvas'); chart3.appendChild(cv3); c3.appendChild(chart3);
@@ -3128,6 +3136,14 @@ onClick:function(evt,elems){ if(elems.length){ navigateToBudgetSite('TOTAL'); } 
 new Chart(cv3,{type:'bar',data:{labels:budget.perSite.map(function(p){return p.siteName;}),datasets:[{label:'Budget annuo costi fissi',data:budget.perSite.map(function(p){return p.totFixedMese*12;}),backgroundColor:'#A36EA6'}]},
 options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},indexAxis:'y',
 onClick:function(evt,elems){ if(elems.length){ navigateToBudgetSite(budget.perSite[elems[0].index].siteId); } }}});
+var risU = ce.rows.map(function(r){ return r.risultato; });
+new Chart(cvU,{type:'line',data:{labels:MONTHS_SHORT,datasets:[{label:'Utile finanziario', data:risU, borderColor:'#3B2647', backgroundColor:'rgba(59,38,71,.08)', fill:true, tension:.25,
+pointRadius:5, pointHoverRadius:7, pointBackgroundColor:risU.map(function(v){ return v>=0?'#3f8f5c':'#c0483f'; }), pointBorderColor:risU.map(function(v){ return v>=0?'#3f8f5c':'#c0483f'; })}]},
+options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
+onClick:function(evt,elems){ if(elems.length){ navigateToMonthData(STATE.currentYear, elems[0].index, null); } }}});
+new Chart(cvL,{type:'line',data:{labels:MONTHS_SHORT,datasets:[{label:'Liquidit\u00e0 totale', data:MONTHS.map(function(_,i){ return bankTotalMonth(STATE.currentYear,i); }), borderColor:'#2F8F9E', backgroundColor:'rgba(47,143,158,.15)', fill:true, tension:.25, pointRadius:5, pointHoverRadius:7}]},
+options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
+onClick:function(evt,elems){ if(elems.length){ navigateToLiquidityData(STATE.currentYear, elems[0].index); } }}});
 var histSeries = buildHistoricalMonthlySeries();
 new Chart(cv3b,{type:'line',data:{labels:histSeries.labels,datasets:[
 {label:'Fatturato', data:histSeries.revenue, borderColor:'#2F8F9E', backgroundColor:'#2F8F9E', fill:false, tension:.2, pointRadius:2},
@@ -4969,7 +4985,8 @@ refreshBankTotals();
 });
 });
 var chartCard = el('div','card');
-chartCard.appendChild(el('h2',null,'Andamento liquidit\u00e0 totale &mdash; '+viewYear));
+chartCard.appendChild(el('h2',null,'Andamento liquidit\u00e0 annuale &mdash; '+viewYear));
+chartCard.appendChild(el('div','help-tip','Clicca un punto per vedere il valore; clicca il riquadro per aprire quel mese nei conti correnti.'));
 var chartWrap = el('div','chart-wrap');
 var cv = document.createElement('canvas'); chartWrap.appendChild(cv); chartCard.appendChild(chartWrap);
 main.appendChild(card2);
@@ -4977,7 +4994,7 @@ main.appendChild(chartCard);
 setTimeout(function(){
 var data = MONTHS.map(function(_,i){ return bankTotalMonth(viewYear,i); });
 new Chart(cv,{type:'line',data:{labels:MONTHS_SHORT,datasets:[
-{label:'Liquidit\u00e0 totale', data:data, borderColor:'#2F8F9E', backgroundColor:'rgba(47,143,158,.15)', fill:true, tension:.25}
+{label:'Liquidit\u00e0 totale', data:data, borderColor:'#2F8F9E', backgroundColor:'rgba(47,143,158,.15)', fill:true, tension:.25, pointRadius:4, pointHoverRadius:6}
 ]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
 onClick:function(evt,elems){ if(elems.length){ navigateToLiquidityData(viewYear, elems[0].index); } }}});
 },0);
@@ -5048,17 +5065,6 @@ STATE.ceColumns.map(function(col){return '<td>'+fmtEUR(ce.cumByCol[col.id]||0)+'
 table.innerHTML = '<thead>'+head+'</thead><tbody>'+body+'</tbody>';
 wrap.appendChild(table); card.appendChild(wrap);
 main.appendChild(card);
-var card2 = el('div','card');
-card2.appendChild(el('h2',null,'Andamento risultato mensile'));
-card2.appendChild(el('div','help-tip','Clicca una barra per vedere i valori; clicca il riquadro per aprire quel mese nel consuntivo.'));
-var cw = el('div','chart-wrap'); var cv=document.createElement('canvas'); cw.appendChild(cv); card2.appendChild(cw);
-main.appendChild(card2);
-setTimeout(function(){
-new Chart(cv,{type:'bar',data:{labels:MONTHS_SHORT,datasets:[{label:'Risultato mensile', data:ce.rows.map(function(r){return r.risultato;}),
-backgroundColor: ce.rows.map(function(r){return r.risultato>=0?'#3f8f5c':'#c0483f';})}]},
-options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
-onClick:function(evt,elems){ if(elems.length){ navigateToMonthData(STATE.currentYear, elems[0].index, null); } }}});
-},0);
 };
 RENDERERS.statistiche = function(main){
 main.appendChild(el('h1','pagetitle','Statistiche storiche mensili'));
