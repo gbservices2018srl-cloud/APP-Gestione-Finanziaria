@@ -4939,17 +4939,20 @@ showPromptModal('Nome del conto corrente', 'Nuovo conto', function(name){ addBan
 };
 accBtnRow.appendChild(addAccBtn);
 card2.appendChild(accBtnRow);
-if(STATE.bankAccounts.length===0){
+// conti dismessi (non più usati): solo negli anni passati, in fondo alla tabella; nell'anno in corso non compaiono
+var accs = STATE.bankAccounts.filter(function(a){ return !a.dismesso; }).concat(viewYear===STATE.currentYear ? [] : STATE.bankAccounts.filter(function(a){ return a.dismesso; }));
+if(accs.length===0){
 card2.appendChild(el('div','notebox','Nessun conto corrente ancora aggiunto.'));
 main.appendChild(card2);
 } else {
 var wrap2 = el('div','table-scroll');
 var table2 = document.createElement('table'); table2.className='datatable';
 var head2 = '<tr><th>Conto</th>'+MONTHS_SHORT.map(function(mn){return '<th>'+mn+'</th>';}).join('')+'<th>Media</th><th></th></tr>';
-var body2 = '';
-STATE.bankAccounts.forEach(function(a){
+var body2 = '', primoDism = true;
+accs.forEach(function(a){
 var arr = ensureBankYear(a.id, viewYear);
-body2 += '<tr><td style="text-align:left;">'+a.name.replace(/</g,'&lt;')+'</td>';
+if(a.dismesso && primoDism){ primoDism = false; body2 += '<tr><td colspan="15" style="text-align:left;font-weight:700;color:var(--text-soft);background:#f3f1f4">Conti dismessi</td></tr>'; }
+body2 += '<tr data-row="'+a.id+'"><td style="text-align:left;'+(a.dismesso?'color:var(--text-soft)':'')+'">'+a.name.replace(/</g,'&lt;')+'</td>';
 for(var mb=0; mb<12; mb++){ body2 += '<td><span class="money-cell"><input type="number" data-acc="'+a.id+'" data-m="'+mb+'" value="'+(arr[mb]||'')+'"/></span></td>'; }
 body2 += '<td id="rowavg_'+a.id+'">'+fmtEUR(safeDiv(sum(arr),12))+'</td>';
 body2 += '<td><span class="cat-actions"></span></td></tr>';
@@ -4959,8 +4962,8 @@ for(var mt=0; mt<12; mt++){ totRow += '<td id="banktot_'+mt+'" data-m="'+mt+'"><
 totRow += '<td></td><td></td></tr>';
 table2.innerHTML = '<thead>'+head2+'</thead><tbody>'+body2+totRow+'</tbody>';
 wrap2.appendChild(table2); card2.appendChild(wrap2);
-STATE.bankAccounts.forEach(function(a, idx){
-var rowEl = table2.querySelectorAll('tbody tr')[idx];
+accs.forEach(function(a){
+var rowEl = table2.querySelector('tr[data-row="'+a.id+'"]');
 var actionsCell = rowEl ? rowEl.querySelector('.cat-actions') : null;
 if(actionsCell){
 actionsCell.appendChild(renameBtn(function(){return a.name;}, function(v){ renameBankAccount(a.id, v); }, 'Rinomina conto'));
@@ -5066,6 +5069,133 @@ table.innerHTML = '<thead>'+head+'</thead><tbody>'+body+'</tbody>';
 wrap.appendChild(table); card.appendChild(wrap);
 main.appendChild(card);
 };
+/* Importa dati storici dal file Excel dell'azienda (foglio «DATI PER STATISTICA»): fatturato e produzione per sede
+   e saldi dei conti, mese per mese, solo negli anni passati. Si vede prima un riepilogo; i mesi che hanno già un valore
+   restano com'erano (a meno di scegliere «sovrascrivi»). I conti che non ci sono si aggiungono come «conti dismessi». */
+var impStat = null;
+function impNorm(x){ return String(x||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\b(dentale|dental|studio|sede|to\s*smile|saldo|conto|c\/c)\b/g,' ').replace(/[^a-z0-9]/g,''); }
+function impTrova(nome, lista){
+var n = impNorm(nome); if(!n) return '';
+var eq = lista.filter(function(x){ return impNorm(x.name)===n; }); if(eq.length===1) return eq[0].id;
+var c = lista.filter(function(x){ var k=impNorm(x.name); return k && (k.indexOf(n)>=0 || n.indexOf(k)>=0); });
+return c.length===1 ? c[0].id : '';
+}
+function impCaricaXlsx(cb, err){
+if(window.XLSX) return cb();
+var sc=document.createElement('script'); sc.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; sc.onload=cb; sc.onerror=err; document.head.appendChild(sc);
+}
+function impLeggi(file){
+impStat = {stato:'Leggo il file\u2026'}; render();
+impCaricaXlsx(function(){
+var fr = new FileReader();
+fr.onload = function(){
+try{
+var wb = XLSX.read(new Uint8Array(fr.result), {type:'array', cellDates:true});
+var nomeF = wb.SheetNames.find(function(n){ return /dati\s*per\s*statistic/i.test(n); }) || wb.SheetNames[0];
+var R = XLSX.utils.sheet_to_json(wb.Sheets[nomeF], {header:1, raw:true, defval:null});
+var hi = R.findIndex(function(r){ return (r||[]).some(function(v){ return /^\s*fatturato/i.test(String(v||'')); }); });
+if(hi<0) throw new Error('Nel foglio \u00ab'+nomeF+'\u00bb non trovo le colonne \u00abFATTURATO \u2026\u00bb.');
+var H = R[hi], cols = [];
+H.forEach(function(h, i){
+var t = String(h||'').trim(); if(!t || /^%|^inc\b|note|liquidit/i.test(t)) return;
+var m;
+if((m = t.match(/^fatturato\s+(.+)$/i))){ if(/totale/i.test(m[1])) return; cols.push({i:i, tipo:'rev', nome:m[1].trim(), dest: /formazione/i.test(m[1]) ? '' : impTrova(m[1], STATE.sites)}); }
+else if((m = t.match(/^valore\s+produzione\s+(.+)$/i))){ if(/totale/i.test(m[1])) return; cols.push({i:i, tipo:'prod', nome:m[1].trim(), dest: impTrova(m[1], STATE.sites)}); }
+else if(i>0){ var nm = t.replace(/^saldo\s+conto\s+/i,'').trim(); var d = impTrova(nm, STATE.bankAccounts); cols.push({i:i, tipo:'conto', nome:nm, dest: d || 'nuovo'}); }
+});
+var dati = {}; // anno -> mese -> colonna -> valore
+R.slice(hi+1).forEach(function(r){
+var d = r && r[0]; if(!(d instanceof Date)) return;
+var y = d.getFullYear(), m = d.getMonth(); if(y>=STATE.currentYear) return;
+cols.forEach(function(c){ var v = r[c.i]; if(typeof v!=='number' || !isFinite(v)) return; ((dati[y]=dati[y]||{})[m]=dati[y][m]||{})[c.i] = Math.round(v*100)/100; });
+});
+var anni = Object.keys(dati).map(Number).sort();
+if(!anni.length) throw new Error('Nel file non trovo mesi di anni passati (prima del '+STATE.currentYear+').');
+impStat = {foglio:nomeF, file:file.name, cols:cols, dati:dati, anni:anni, scelti:anni.slice(), sovrascrivi:false};
+}catch(e){ impStat = {stato: e.message || 'File non leggibile.'}; }
+render();
+};
+fr.readAsArrayBuffer(file);
+}, function(){ impStat = {stato:'Non riesco a caricare il lettore Excel: controlla la connessione e riprova.'}; render(); });
+}
+// cosa succederebbe: per anno, totali che entrano e mesi che restano com'erano
+function impPiano(){
+var I = impStat, out = [];
+I.scelti.forEach(function(y){
+var arch = STATE.yearArchives.some(function(a){ return a.year===y; });
+var yr = findStatsYear(y), mesi = I.dati[y] || {}, rev={}, prod={}, conti={};
+Object.keys(mesi).forEach(function(m){ I.cols.forEach(function(c){
+var v = mesi[m][c.i]; if(v===undefined || !c.dest) return;
+var T = c.tipo==='rev' ? rev : c.tipo==='prod' ? prod : conti, k = c.tipo==='conto' ? (c.dest==='nuovo' ? 'nuovo:'+c.nome : c.dest) : c.dest;
+(T[k]=T[k]||MONTHS.map(function(){return null;}))[m] = Math.round(((T[k][m]||0)+v)*100)/100;
+}); });
+var tenuti = 0, entra = function(arr, oldArr){ var t=0; arr.forEach(function(v,m){ if(v===null) return; var o = oldArr ? Number(oldArr[m])||0 : 0; if(o && !I.sovrascrivi){ tenuti++; return; } t+=v; }); return t; };
+var ft=0, pr=0;
+if(!arch){
+Object.keys(rev).forEach(function(sid){ ft += entra(rev[sid], yr && yr.revenue[sid]); });
+Object.keys(prod).forEach(function(sid){ pr += entra(prod[sid], yr && yr.produzione[sid]); });
+}
+var liqDic = 0; Object.keys(conti).forEach(function(k){ var a = conti[k]; for(var m=11;m>=0;m--){ if(a[m]!==null){ if(m===11) liqDic += a[m]; break; } } });
+Object.keys(conti).forEach(function(k){ if(k.indexOf('nuovo:')!==0) entra(conti[k], STATE.bankBalances[k] && STATE.bankBalances[k][y]); });
+out.push({anno:y, arch:arch, rev:rev, prod:prod, conti:conti, ft:ft, pr:pr, liq:liqDic, tenuti:tenuti});
+});
+return out;
+}
+function impEsegui(){
+var I = impStat, P = impPiano(), nuovi = {};
+I.cols.forEach(function(c){ if(c.tipo==='conto' && c.dest==='nuovo' && !nuovi[c.nome]){
+var ex = STATE.bankAccounts.find(function(a){ return a.dismesso && impNorm(a.name)===impNorm(c.nome); });
+if(ex) nuovi[c.nome] = ex.id; else { addBankAccount(c.nome); var a = STATE.bankAccounts[STATE.bankAccounts.length-1]; a.dismesso = true; nuovi[c.nome] = a.id; }
+} });
+var scrivi = function(arr, nuovo){ nuovo.forEach(function(v,m){ if(v===null) return; if((Number(arr[m])||0) && !I.sovrascrivi) return; arr[m] = v; }); };
+P.forEach(function(p){
+if(!findStatsYear(p.anno)) addStatsYear(p.anno);
+var yr = findStatsYear(p.anno);
+if(!p.arch){
+Object.keys(p.rev).forEach(function(sid){ if(!yr.revenue[sid]) yr.revenue[sid]=MONTHS.map(function(){return 0;}); scrivi(yr.revenue[sid], p.rev[sid]); });
+Object.keys(p.prod).forEach(function(sid){ if(!yr.produzione[sid]) yr.produzione[sid]=MONTHS.map(function(){return 0;}); scrivi(yr.produzione[sid], p.prod[sid]); });
+}
+Object.keys(p.conti).forEach(function(k){ var id = k.indexOf('nuovo:')===0 ? nuovi[k.slice(6)] : k; scrivi(ensureBankYear(id, p.anno), p.conti[k]); });
+});
+saveState(); impStat = null; flashStatus('Dati storici importati'); render();
+}
+function impCard(main){
+var card = el('div','card');
+card.appendChild(el('h2',null,'Importa dati storici da Excel'));
+if(!impStat || impStat.stato){
+card.appendChild(el('div','help-tip','Carica il file dell\u2019analisi finanziaria (foglio \u00abDATI PER STATISTICA\u00bb): prima vedi un riepilogo, poi decidi se importare. I mesi che hanno gi\u00e0 un valore restano come sono.'));
+if(impStat && impStat.stato) card.appendChild(el('div','notebox', impStat.stato));
+var inp = document.createElement('input'); inp.type='file'; inp.accept='.xlsx,.xls';
+inp.onchange = function(){ if(inp.files[0]) impLeggi(inp.files[0]); };
+card.appendChild(inp); main.appendChild(card); return;
+}
+var I = impStat, P = impPiano();
+card.appendChild(el('div','help-tip','File \u00ab'+ssoEsc(I.file)+'\u00bb, foglio \u00ab'+ssoEsc(I.foglio)+'\u00bb. Controlla dove va ogni colonna, poi premi Importa.'));
+var opt = function(lista, v, extra){ return extra + lista.map(function(x){ return '<option value="'+x.id+'"'+(x.id===v?' selected':'')+'>'+ssoEsc(x.name)+'</option>'; }).join(''); };
+var h = '<div class="table-scroll"><table class="datatable"><thead><tr><th>Colonna del file</th><th>Va in</th></tr></thead><tbody>';
+I.cols.forEach(function(c, n){
+var lab = (c.tipo==='rev'?'Fatturato ':c.tipo==='prod'?'Produzione ':'Conto ')+c.nome;
+var sel = c.tipo==='conto' ? opt(STATE.bankAccounts.filter(function(a){ return !a.dismesso; }), c.dest, '<option value=""'+(c.dest===''?' selected':'')+'>Non importare</option><option value="nuovo"'+(c.dest==='nuovo'?' selected':'')+'>Nuovo conto dismesso \u00ab'+ssoEsc(c.nome)+'\u00bb</option>')
+: opt(STATE.sites, c.dest, '<option value=""'+(c.dest===''?' selected':'')+'>Non importare</option>');
+h += '<tr><td style="text-align:left">'+ssoEsc(lab)+'</td><td style="text-align:left"><select data-col="'+n+'">'+sel+'</select></td></tr>';
+});
+h += '</tbody></table></div><div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 4px;font-size:14px"><b>Anni:</b>'+I.anni.map(function(y){ return '<label style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-anno="'+y+'"'+(I.scelti.indexOf(y)>=0?' checked':'')+'>'+y+'</label>'; }).join('')+'</div>'
++ '<label style="display:flex;gap:6px;align-items:center;margin:6px 0 10px"><input type="checkbox" id="impSovr"'+(I.sovrascrivi?' checked':'')+'> Sovrascrivi anche i mesi che hanno gi\u00e0 un valore</label>'
++ '<div class="table-scroll"><table class="datatable"><thead><tr><th>Anno</th><th>Fatturato</th><th>Produzione</th><th>Liquidit\u00e0 a dicembre</th><th>Note</th></tr></thead><tbody>'
++ P.map(function(p){ return '<tr><td>'+p.anno+'</td><td>'+(p.arch?'\u2014':fmtEUR(p.ft))+'</td><td>'+(p.arch?'\u2014':fmtEUR(p.pr))+'</td><td>'+fmtEUR(p.liq)+'</td><td style="text-align:left;font-size:12.5px">'
++ (p.arch?'Anno chiuso con \u00abChiudi anno\u00bb: fatturato e produzione non si toccano. ':'')+(p.tenuti?p.tenuti+' mesi gi\u00e0 compilati restano come sono.':'')+'</td></tr>'; }).join('')
++ '</tbody></table></div>';
+var box = el('div',null,h); card.appendChild(box);
+var row = el('div','btn-row'); var ann = el('button','btn secondary','Annulla'); var ok = el('button','btn','Importa');
+row.appendChild(ann); row.appendChild(ok); card.appendChild(row);
+box.querySelectorAll('select[data-col]').forEach(function(s){ s.onchange = function(){ I.cols[+s.dataset.col].dest = s.value; render(); }; });
+box.querySelectorAll('input[data-anno]').forEach(function(c){ c.onchange = function(){ var y=+c.dataset.anno; I.scelti = c.checked ? I.scelti.concat([y]).sort() : I.scelti.filter(function(x){ return x!==y; }); render(); }; });
+box.querySelector('#impSovr').onchange = function(){ I.sovrascrivi = this.checked; render(); };
+ann.onclick = function(){ impStat = null; render(); };
+ok.onclick = function(){ if(!I.scelti.length){ flashStatus('Scegli almeno un anno'); return; }
+showConfirmModal('Importare '+I.scelti.length+' anni ('+I.scelti[0]+'\u2013'+I.scelti[I.scelti.length-1]+') nelle Statistiche storiche?'+(I.sovrascrivi?' I mesi gi\u00e0 compilati verranno SOVRASCRITTI.':' I mesi gi\u00e0 compilati restano come sono.'), impEsegui, {danger:false, okLabel:'Importa'}); };
+main.appendChild(card);
+}
 RENDERERS.statistiche = function(main){
 main.appendChild(el('h1','pagetitle','Statistiche storiche mensili'));
 main.appendChild(el('p','pagesub','Fatturato e valore produzione dell\u2019anno corrente arrivano automaticamente dal Consuntivo Mensile. Puoi archiviare anche gli anni precedenti, con i loro conti correnti (quelli dell\u2019anno in corso sono nella pagina Conti correnti e accantonamenti).'));
@@ -5163,6 +5293,7 @@ if(pendEl){ pendEl.textContent = fmtEUR(pendingNow); pendEl.className = pendingN
 });
 }
 if(!isCurrentView) renderContiCorrenti(main, viewYear);
+impCard(main);
 var resetCard = el('div','card');
 resetCard.appendChild(el('h2',null,'Azzera dati storici'));
 resetCard.appendChild(el('div','help-tip','Azzera fatturato/produzione degli anni archiviati e i saldi di tutti i conti correnti, in tutti gli anni (anche quello in corso). Non tocca Budget, Consuntivo o le altre pagine. Mantiene i nomi dei conti e l\u2019elenco degli anni.'));
