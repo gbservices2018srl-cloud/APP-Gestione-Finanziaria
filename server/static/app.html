@@ -404,6 +404,10 @@ details.cat-collapse[open] summary:before{content:'▾ '; }
 .rp-lista div small{color:var(--text-soft)}
 .rp-lista div:hover,.rp-lista div.on{background:var(--teal-light)}
 .rp-nota{font-size:13px;color:var(--text-soft);margin:0}
+.rp-sedi{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.rp-sedi label{display:flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:999px;padding:4px 12px 4px 8px;min-height:38px;cursor:pointer;font-size:14px;color:var(--text)}
+.rp-sedi input{width:18px!important;min-height:0!important;height:18px;margin:0}
+.rp-sedi label:has(input:checked){background:var(--teal-light);border-color:var(--teal)}
 .rp-err{font-size:13px;color:var(--red);margin:0}
 @media(max-width:640px){
   .rp-sh .n{display:none}
@@ -4136,13 +4140,18 @@ PAGE: REPORT PAGAMENTI
 Fatture dei fornitori per settimana. Ogni fattura entra «da pagare» (NO, rosso); quando si conferma il pagamento
 (con la data) l'importo si AGGIUNGE al Consuntivo mensile, nella voce (sezionale) e nella sede scelte, nel mese della data
 di pagamento. Se si toglie il pagamento, lo stesso importo si toglie dallo stesso punto (registrato in «reg»).
-Dati: STATE.reportPagamenti = [{id, data, forn, imp, voce:'f:<id>'|'v:<id>', sid, pagato, reg}]
+Dati: STATE.reportPagamenti = [{id, data, forn, imp, voce:'f:<id>'|'v:<id>', sids:[sede…], pagato, reg:[{anno,mese,t,id,sid,imp,sup}…]}]
 ============================================================ */
 var rpAnno = null, rpMese = null, rpFiltro = 'tutte', rpCerca = '', rpChiuse = {};
 function rpEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
 function rpOggi(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function rpData(s){ var p=String(s||'').split('-').map(Number); return new Date(p[0],(p[1]||1)-1,p[2]||1); }
 function rpBreve(s){ var d=rpData(s); return d.getDate()+'/'+(d.getMonth()+1); }
+// sedi della fattura (più sedi = importo diviso in parti uguali; i centesimi che avanzano vanno sull'ultima)
+function rpSedi(r){ return (Array.isArray(r.sids) ? r.sids : (r.sid ? [r.sid] : [])); }
+function rpQuote(imp, n){ var c=Math.round(imp*100), b=Math.floor(c/n), out=[]; for(var i=0;i<n;i++) out.push((i===n-1 ? c-b*(n-1) : b)/100); return out; }
+function rpNomiSedi(r){ var L=rpSedi(r).map(function(id){ var x=findSite(id); return x?x.name:'?'; }); return L.length>2 ? L.length+' sedi' : L.join(', '); }
+function rpRegs(r){ return Array.isArray(r.reg) ? r.reg : (r.reg ? [r.reg] : []); }
 function rpLista(){ if(!Array.isArray(STATE.reportPagamenti)) STATE.reportPagamenti=[]; return STATE.reportPagamenti; }
 // sezionali = voci del Consuntivo: costi fissi (con il loro macro-gruppo) e costi variabili
 function rpVoci(){
@@ -4187,18 +4196,18 @@ add(e.total);
 }
 function rpPrepara(r, data){
 var v = rpVoce(r.voce); if(!v) return {err:'Il sezionale di questa fattura non c\u2019\u00e8 pi\u00f9 nel Consuntivo: modificalo prima di pagare.'};
-if(!findSite(r.sid)) return {err:'La sede di questa fattura non c\u2019\u00e8 pi\u00f9: modificala prima di pagare.'};
+var sedi = rpSedi(r);
+if(!sedi.length || sedi.some(function(id){ return !findSite(id); })) return {err:'Una sede di questa fattura non c\u2019\u00e8 pi\u00f9: modificala prima di pagare.'};
 var d = rpData(data);
 if(d.getFullYear()!==STATE.currentYear) return {err:'Il Consuntivo aperto \u00e8 del '+STATE.currentYear+': un pagamento del '+d.getFullYear()+' si pu\u00f2 segnare solo quando passi a quell\u2019anno.'};
-var reg = {anno:d.getFullYear(), mese:d.getMonth()+1, t:r.voce.slice(0,1), id:r.voce.slice(2), sid:r.sid, imp:r.imp, sup:null};
-if(reg.t==='v'){
-var cat = findVarCat(reg.id);
-if(cat && cat.suppliers){
-var sm = (STATE.supplierMaster||[]).find(function(x){ return x.catId===cat.id && normSupName(x.name)===normSupName(r.forn); });
-if(sm){ if(!(sm.sites||{})[r.sid]) setSupplierSite(sm.id, r.sid, true); else ensureSupEntryIn(STATE, sm, r.sid); reg.sup = sm.id; }
-}
-}
-return {reg:reg, voce:v};
+var quote = rpQuote(r.imp, sedi.length), cat = r.voce.slice(0,1)==='v' ? findVarCat(r.voce.slice(2)) : null;
+var sm = (cat && cat.suppliers) ? (STATE.supplierMaster||[]).find(function(x){ return x.catId===cat.id && normSupName(x.name)===normSupName(r.forn); }) : null;
+var regs = sedi.map(function(sid, i){
+var reg = {anno:d.getFullYear(), mese:d.getMonth()+1, t:r.voce.slice(0,1), id:r.voce.slice(2), sid:sid, imp:quote[i], sup:null};
+if(sm){ if(!(sm.sites||{})[sid]) setSupplierSite(sm.id, sid, true); else ensureSupEntryIn(STATE, sm, sid); reg.sup = sm.id; }
+return reg;
+});
+return {regs:regs, voce:v};
 }
 function rpModal(titolo, html, okLabel, onOk, danger){
 closeAppModal();
@@ -4241,37 +4250,43 @@ var box = rpModal(nuova ? 'Nuova fattura' : 'Modifica fattura',
 +'<div class="rp-due"><label>Importo \u20ac<input id="rpI" inputmode="decimal" placeholder="0,00" value="'+(r?String(r.imp.toFixed(2)).replace('.',','):'')+'"></label>'
 +'<label>Data arrivo<input id="rpD" type="date" value="'+(r?r.data:dataDef)+'"></label></div>'
 +'<label class="rp-cb">Sezionale del Consuntivo<input id="rpS" autocomplete="off" placeholder="Scrivi: es. telefonia" value="'+rpEsc(v0?v0.testo:'')+'"><div class="rp-lista" id="rpSL" hidden></div></label>'
-+'<label>Sede<select id="rpSe">'+STATE.sites.map(function(s){ return '<option value="'+rpEsc(s.id)+'"'+(r&&r.sid===s.id?' selected':'')+'>'+rpEsc(s.name)+'</option>'; }).join('')+'</select></label>'
++'<div><span style="font-size:13px;color:var(--text-soft)">Sede (una o pi\u00f9)</span><div class="rp-sedi" id="rpSe">'+STATE.sites.map(function(s){ var on=r ? rpSedi(r).indexOf(s.id)>=0 : STATE.sites.length===1; return '<label><input type="checkbox" value="'+rpEsc(s.id)+'"'+(on?' checked':'')+'>'+rpEsc(s.name)+'</label>'; }).join('')+'</div><p class="rp-nota" id="rpQuota" hidden></p></div>'
 +'<p class="rp-nota" id="rpPre" hidden></p>'
 +(nuova ? '<p class="rp-nota">La fattura entra come <b style="color:var(--red)">NO</b>, cio\u00e8 da pagare.</p>' : '<p class="rp-nota"><a href="#" id="rpDel" style="color:var(--red)">Elimina questa fattura</a></p>'),
 nuova ? 'Aggiungi' : 'Salva', function(){
 var forn = document.getElementById('rpF').value.trim(), imp = parseFloat(document.getElementById('rpI').value.replace(/\./g,'').replace(',','.'));
-var data = document.getElementById('rpD').value, sid = document.getElementById('rpSe').value;
+var data = document.getElementById('rpD').value, sids = rpSceltiSedi();
 if(!forn) return 'Scrivi il fornitore.';
 if(!(imp>0) || imp>10000000) return 'Importo non valido.';
 if(!data) return 'Metti la data di arrivo.';
 if(!scelta) return 'Scegli il sezionale dalla lista.';
-if(scelta.sede && scelta.sede!==sid) return 'Questa voce \u00e8 solo della sede '+findSite(scelta.sede).name+'.';
+if(!sids.length) return 'Scegli almeno una sede.';
+if(scelta.sede && (sids.length!==1 || sids[0]!==scelta.sede)) return 'Questa voce \u00e8 solo della sede '+findSite(scelta.sede).name+'.';
 imp = Math.round(imp*100)/100;
-if(nuova){ rpLista().push({id:uid('pag'), data:data, forn:forn, imp:imp, voce:scelta.k, sid:sid, pagato:'', reg:null}); flashStatus('Fattura aggiunta: da pagare'); }
-else { r.forn=forn; r.imp=imp; r.data=data; r.voce=scelta.k; r.sid=sid; flashStatus('Fattura modificata'); }
+if(nuova){ rpLista().push({id:uid('pag'), data:data, forn:forn, imp:imp, voce:scelta.k, sids:sids, pagato:'', reg:null}); flashStatus('Fattura aggiunta: da pagare'); }
+else { r.forn=forn; r.imp=imp; r.data=data; r.voce=scelta.k; r.sids=sids; delete r.sid; flashStatus('Fattura modificata'); }
 var d=rpData(data); rpAnno=d.getFullYear(); rpMese=d.getMonth();
 saveState(); render(); return '';
 });
 var scelta = v0;
+var rpSceltiSedi = function(){ return [].slice.call(document.querySelectorAll('#rpSe input:checked')).map(function(x){ return x.value; }); };
+var rpMettiSedi = function(ids){ document.querySelectorAll('#rpSe input').forEach(function(x){ x.checked = ids.indexOf(x.value)>=0; }); rpQuotaTxt(); };
+var rpQuotaTxt = function(){ var n=rpSceltiSedi().length, imp=parseFloat((document.getElementById('rpI').value||'').replace(/\./g,'').replace(',','.')), q=document.getElementById('rpQuota');
+q.hidden = !(n>1 && imp>0); if(!q.hidden) q.textContent = fmtEUR(rpQuote(imp,n)[0])+' per ciascuna delle '+n+' sedi'; };
+document.getElementById('rpSe').addEventListener('change', rpQuotaTxt); document.getElementById('rpI').addEventListener('input', rpQuotaTxt); rpQuotaTxt();
 var fI=document.getElementById('rpF'), sI=document.getElementById('rpS');
 rpAuto(fI, document.getElementById('rpFL'), function(q){
 if(!q) return [];
 var ult={}; rpLista().slice().sort(function(a,b){ return a.data<b.data?-1:1; }).forEach(function(x){ ult[x.forn.toLowerCase()]=x; });
 return Object.keys(ult).map(function(k){ return ult[k]; }).filter(function(x){ return x.forn.toLowerCase().indexOf(q)>=0; })
 .sort(function(a,b){ return (b.forn.toLowerCase().indexOf(q)===0)-(a.forn.toLowerCase().indexOf(q)===0) || a.forn.localeCompare(b.forn,'it'); }).slice(0,8)
-.map(function(x){ var v=rpVoce(x.voce), s=findSite(x.sid); return {x:x, v:v, html:rpEsc(x.forn)+' <small>\u00b7 '+rpEsc(v?v.nome:'')+' \u00b7 '+rpEsc(s?s.name:'')+'</small>'}; });
-}, function(o){ if(!o) return; fI.value=o.x.forn; if(o.v){ scelta=o.v; sI.value=o.v.testo; } if(findSite(o.x.sid)) document.getElementById('rpSe').value=o.x.sid;
+.map(function(x){ var v=rpVoce(x.voce); return {x:x, v:v, html:rpEsc(x.forn)+' <small>\u00b7 '+rpEsc(v?v.nome:'')+' \u00b7 '+rpEsc(rpNomiSedi(x))+'</small>'}; });
+}, function(o){ if(!o) return; fI.value=o.x.forn; if(o.v){ scelta=o.v; sI.value=o.v.testo; } rpMettiSedi(rpSedi(o.x).filter(function(id){ return findSite(id); }));
 var p=document.getElementById('rpPre'); p.textContent='Sezionale e sede come l\u2019ultima volta ('+rpBreve(o.x.data)+').'; p.hidden=false; document.getElementById('rpI').focus(); });
 rpAuto(sI, document.getElementById('rpSL'), function(q){
 return voci.filter(function(v){ return !q || (v.testo+' '+v.gruppo).toLowerCase().indexOf(q)>=0; }).slice(0,40)
 .map(function(v){ return {v:v, html:rpEsc(v.testo)+' <small>\u00b7 '+rpEsc(v.gruppo.toLowerCase())+'</small>'}; });
-}, function(o){ if(!o) return; scelta=o.v; sI.value=o.v.testo; if(o.v.sede) document.getElementById('rpSe').value=o.v.sede; });
+}, function(o){ if(!o) return; scelta=o.v; sI.value=o.v.testo; if(o.v.sede) rpMettiSedi([o.v.sede]); });
 sI.addEventListener('input',function(){ scelta=null; });
 var del=document.getElementById('rpDel');
 if(del) del.onclick=function(ev){ ev.preventDefault();
@@ -4282,25 +4297,25 @@ if(nuova) fI.focus();
 }
 function rpPaga(r){
 var b=rpBloccato(); if(b){ showConfirmModal(b, function(){}, {danger:false, okLabel:'Ok'}); return; }
-var v=rpVoce(r.voce), s=findSite(r.sid);
-var dove=function(data){ var d=rpData(data); return 'Va nel Consuntivo di '+MONTHS[d.getMonth()].toLowerCase()+' '+d.getFullYear()+' \u00b7 '+(s?s.name:'?')+' \u00b7 '+(v?v.testo:'?')+'.'; };
+var v=rpVoce(r.voce), sedi=rpSedi(r), q=rpQuote(r.imp, Math.max(1,sedi.length));
+var dove=function(data){ var d=rpData(data); return 'Va nel Consuntivo di '+MONTHS[d.getMonth()].toLowerCase()+' '+d.getFullYear()+' \u00b7 '+(v?v.testo:'?')+(sedi.length>1 ? ' \u00b7 '+fmtEUR(q[0])+' per sede.' : '.'); };
 rpModal('Confermi il pagamento?',
-'<p style="margin:0;font-size:15px"><b>'+rpEsc(r.forn)+'</b> \u00b7 '+fmtEUR(r.imp)+'<br><span style="color:var(--text-soft)">'+rpEsc(v?v.testo:'sezionale mancante')+' \u00b7 '+rpEsc(s?s.name:'sede mancante')+'</span></p>'
+'<p style="margin:0;font-size:15px"><b>'+rpEsc(r.forn)+'</b> \u00b7 '+fmtEUR(r.imp)+'<br><span style="color:var(--text-soft)">'+rpEsc(v?v.testo:'sezionale mancante')+' \u00b7 '+rpEsc(sedi.map(function(id){ var x=findSite(id); return x?x.name:'?'; }).join(', '))+'</span></p>'
 +'<label>Data pagamento<input id="rpPD" type="date" value="'+rpOggi()+'"></label><p class="rp-nota" id="rpDove">'+rpEsc(dove(rpOggi()))+'</p>',
 'Conferma pagamento', function(){
 var data=document.getElementById('rpPD').value; if(!data) return 'Metti la data di pagamento.';
 var p=rpPrepara(r, data); if(p.err) return p.err;
-rpScrivi(p.reg, +1); r.pagato=data; r.reg=p.reg;
-saveState(); render(); flashStatus('Pagato: '+fmtEUR(r.imp)+' nel Consuntivo di '+MONTHS[p.reg.mese-1].toLowerCase()); return '';
+p.regs.forEach(function(g){ rpScrivi(g, +1); }); r.pagato=data; r.reg=p.regs;
+saveState(); render(); flashStatus('Pagato: '+fmtEUR(r.imp)+' nel Consuntivo di '+MONTHS[p.regs[0].mese-1].toLowerCase()); return '';
 });
 document.getElementById('rpPD').addEventListener('input',function(){ if(this.value) document.getElementById('rpDove').textContent=dove(this.value); });
 }
 function rpTogli(r){
 var b=rpBloccato(); if(b){ showConfirmModal(b, function(){}, {danger:false, okLabel:'Ok'}); return; }
-var g=r.reg;
+var G=rpRegs(r), g=G[0];
 if(g && g.anno!==STATE.currentYear){ showConfirmModal('Questo pagamento \u00e8 nel Consuntivo del '+g.anno+', che ora non \u00e8 pi\u00f9 aperto: correggilo da l\u00ec se serve.', function(){}, {danger:false, okLabel:'Ok'}); return; }
 showConfirmModal('Togliere il pagamento di '+rpEsc(r.forn)+' ('+fmtEUR(r.imp)+')? Torna da pagare (rosso) e '+(g?'lo stesso importo si toglie dal Consuntivo di '+MONTHS[g.mese-1].toLowerCase()+'.':'il Consuntivo non cambia.'), function(){
-if(g) rpScrivi(g, -1); r.pagato=''; r.reg=null; saveState(); render(); flashStatus('Pagamento tolto'); }, {okLabel:'Togli pagamento'});
+G.forEach(function(x){ rpScrivi(x, -1); }); r.pagato=''; r.reg=null; saveState(); render(); flashStatus('Pagamento tolto'); }, {okLabel:'Togli pagamento'});
 }
 RENDERERS.pagamenti = function(main){
 var oggi=new Date();
@@ -4312,7 +4327,7 @@ var wrap=el('div',null,'');
 var delMese=L.filter(function(r){ var d=rpData(r.data); return d.getFullYear()===rpAnno && d.getMonth()===rpMese; });
 var tot=0, pag=0; delMese.forEach(function(r){ tot+=r.imp; if(r.pagato) pag+=r.imp; });
 var q=rpCerca.trim().toLowerCase();
-var vedi=function(r){ if(rpFiltro==='da' && r.pagato) return false; if(rpFiltro==='pag' && !r.pagato) return false; if(!q) return true; var v=rpVoce(r.voce), s=findSite(r.sid); return (r.forn+' '+(v?v.testo+' '+v.gruppo:'')+' '+(s?s.name:'')).toLowerCase().indexOf(q)>=0; };
+var vedi=function(r){ if(rpFiltro==='da' && r.pagato) return false; if(rpFiltro==='pag' && !r.pagato) return false; if(!q) return true; var v=rpVoce(r.voce); return (r.forn+' '+(v?v.testo+' '+v.gruppo:'')+' '+rpSedi(r).map(function(id){ var x=findSite(id); return x?x.name:''; }).join(' ')).toLowerCase().indexOf(q)>=0; };
 var h='<div class="rp-mesi"><select id="rpAnno" aria-label="Anno">'+Object.keys(anni).sort().map(function(a){ return '<option'+(+a===rpAnno?' selected':'')+'>'+a+'</option>'; }).join('')+'</select>'
 +MONTHS_SHORT.map(function(m,i){ return '<button type="button" data-m="'+i+'" class="'+(i===rpMese?'on':'')+'">'+m+'</button>'; }).join('')+'</div>'
 +'<div class="rp-cifre"><div><b>'+fmtEUR(tot)+'</b><span>fatture del mese</span></div><div class="v"><b>'+fmtEUR(pag)+'</b><span>pagato</span></div><div class="r"><b>'+fmtEUR(tot-pag)+'</b><span>da pagare</span></div></div>'
@@ -4327,8 +4342,8 @@ var k=rpAnno+'-'+rpMese+'-'+i, aperta=!rpChiuse[k];
 h+='<button type="button" class="rp-sh" data-sett="'+k+'" aria-expanded="'+aperta+'"><span class="fr">\u25be</span><b>'+(i+1)+'\u00aa sett.</b> '+(w[0]===w[1]?w[0]:w[0]+'\u2013'+w[1])+' '+MONTHS_SHORT[rpMese].toLowerCase()
 +'<span class="n"> \u00b7 '+tutte.length+' fatt.</span><span class="t">'+fmtEUR(t)+(tutte.length?(da?' \u00b7 <i>'+fmtEUR(da)+'</i>':' \u00b7 <em>tutto pagato</em>'):'')+'</span></button>';
 if(aperta) h+= rs.length ? rs.map(function(r){
-var v=rpVoce(r.voce), s=findSite(r.sid);
-return '<div class="rp-r"><span class="d">'+rpBreve(r.data)+'</span><span class="f">'+rpEsc(r.forn)+'</span><span class="s">'+rpEsc(v?v.testo:'sezionale mancante')+' \u00b7 '+rpEsc(s?s.name:'?')+'</span>'
+var v=rpVoce(r.voce);
+return '<div class="rp-r"><span class="d">'+rpBreve(r.data)+'</span><span class="f">'+rpEsc(r.forn)+'</span><span class="s">'+rpEsc(v?v.testo:'sezionale mancante')+' \u00b7 '+rpEsc(rpNomiSedi(r))+'</span>'
 +'<span class="i">'+fmtEUR(r.imp)+'</span><span class="p"><button type="button" class="rp-pag '+(r.pagato?'si':'no')+'" data-pag="'+r.id+'" title="'+(r.pagato?'Pagato il '+rpBreve(r.pagato)+': tocca per togliere':'Da pagare: tocca per confermare il pagamento')+'">'+(r.pagato?'SI<small>'+rpBreve(r.pagato)+'</small>':'NO')+'</button></span>'
 +'<span class="e"><button type="button" class="rp-ed" data-ed="'+r.id+'" aria-label="Modifica">\u270e</button></span></div>';
 }).join('') : (tutte.length ? '<div class="rp-vuota">Nessuna fattura con questo filtro.</div>' : '');
