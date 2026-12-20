@@ -1921,8 +1921,8 @@ statsSelectedYear = year;
 render();
 }
 function navigateToLiquidityData(year, month){
-currentPage = 'contoeconomico';
-ceContiAnno = year;
+currentPage = year===STATE.currentYear ? 'contoeconomico' : 'statistiche';
+statsSelectedYear = year;
 render();
 scrollAndHighlightMonth(month);
 }
@@ -3102,7 +3102,7 @@ c3b.appendChild(el('div','help-tip','Include automaticamente tutti gli anni chiu
 var chart3b = el('div','chart-wrap'); chart3b.style.height='380px'; var cv3b=document.createElement('canvas'); chart3b.appendChild(cv3b); c3b.appendChild(chart3b);
 main.appendChild(c3b);
 var c3c = el('div','card'); c3c.appendChild(el('h2',null,'Liquidit\u00e0, dalla nascita ad oggi'));
-c3c.appendChild(el('div','help-tip','Somma dei saldi di tutti i conti correnti (Statistiche storiche), mese per mese, su tutti gli anni disponibili. Clicca un punto per vedere i valori; clicca il riquadro per aprire quel mese.'));
+c3c.appendChild(el('div','help-tip','Somma dei saldi di tutti i conti correnti (anno in corso in Conti correnti e accantonamenti, anni passati in Statistiche storiche), mese per mese, su tutti gli anni disponibili. Clicca un punto per vedere i valori; clicca il riquadro per aprire quel mese.'));
 var chart3c = el('div','chart-wrap'); chart3c.style.height='380px'; var cv3c=document.createElement('canvas'); chart3c.appendChild(cv3c); c3c.appendChild(chart3c);
 main.appendChild(c3c);
 main.appendChild(el('div','section-title',BASE()));
@@ -4911,8 +4911,7 @@ render();
 });
 });
 };
-/* Conti correnti aziendali e grafico della liquidità (pagina «Conti correnti e accantonamenti»), per anno */
-var ceContiAnno = null;
+/* Conti correnti aziendali e grafico della liquidità: anno in corso nella pagina «Conti correnti e accantonamenti», anni passati in Statistiche storiche */
 function renderContiCorrenti(main, viewYear){
 var card2 = el('div','card');
 card2.appendChild(el('h2',null,'Conti correnti aziendali (liquidit\u00e0) &mdash; '+viewYear));
@@ -4987,15 +4986,7 @@ onClick:function(evt,elems){ if(elems.length){ navigateToLiquidityData(viewYear,
 RENDERERS.contoeconomico = function(main){
 main.appendChild(el('h1','pagetitle','Conti correnti e accantonamenti'));
 main.appendChild(el('p','pagesub','Saldi dei conti correnti e liquidit\u00e0, poi la sintesi mese per mese calcolata dal Consuntivo mensile.'));
-var anniC = [STATE.currentYear].concat((STATE.statsYears||[]).map(function(y){ return y.year; })).filter(function(y,i,a){ return a.indexOf(y)===i; }).sort(function(a,b){ return b-a; });
-if(ceContiAnno===null || anniC.indexOf(ceContiAnno)<0) ceContiAnno = STATE.currentYear;
-if(anniC.length>1){
-var selRow = el('div','input-row'); selRow.appendChild(el('label',null,'Anno dei conti correnti'));
-var selA = document.createElement('select'); anniC.forEach(function(y){ var o=document.createElement('option'); o.value=y; o.textContent=y; if(y===ceContiAnno) o.selected=true; selA.appendChild(o); });
-selA.onchange = function(){ ceContiAnno = parseInt(selA.value,10); render(); };
-selRow.appendChild(selA); main.appendChild(selRow);
-}
-renderContiCorrenti(main, ceContiAnno);
+renderContiCorrenti(main, STATE.currentYear);
 var ce = calcContoEconomico();
 var kpis = el('div','kpi-grid');
 function kpi(label,value,cls){ var k=el('div','kpi'); k.appendChild(el('div','label',label)); k.appendChild(el('div','value '+(cls||''),value)); return k; }
@@ -5071,7 +5062,7 @@ onClick:function(evt,elems){ if(elems.length){ navigateToMonthData(STATE.current
 };
 RENDERERS.statistiche = function(main){
 main.appendChild(el('h1','pagetitle','Statistiche storiche mensili'));
-main.appendChild(el('p','pagesub','Fatturato e valore produzione dell\u2019anno corrente arrivano automaticamente dal Consuntivo Mensile. Puoi archiviare anche gli anni precedenti. I conti correnti sono nella pagina Conti correnti e accantonamenti.'));
+main.appendChild(el('p','pagesub','Fatturato e valore produzione dell\u2019anno corrente arrivano automaticamente dal Consuntivo Mensile. Puoi archiviare anche gli anni precedenti, con i loro conti correnti (quelli dell\u2019anno in corso sono nella pagina Conti correnti e accantonamenti).'));
 if(STATE.sites.length===0){
 main.appendChild(el('div','notebox','Crea almeno una sede in <b>Budget costi</b> per usare questa pagina.'));
 return;
@@ -5165,9 +5156,10 @@ if(pendEl){ pendEl.textContent = fmtEUR(pendingNow); pendEl.className = pendingN
 });
 });
 }
+if(!isCurrentView) renderContiCorrenti(main, viewYear);
 var resetCard = el('div','card');
 resetCard.appendChild(el('h2',null,'Azzera dati storici'));
-resetCard.appendChild(el('div','help-tip','Azzera fatturato/produzione degli anni archiviati e i saldi di tutti i conti correnti (pagina Conti correnti e accantonamenti), in tutti gli anni. Non tocca Budget, Consuntivo o le altre pagine. Mantiene i nomi dei conti e l\u2019elenco degli anni.'));
+resetCard.appendChild(el('div','help-tip','Azzera fatturato/produzione degli anni archiviati e i saldi di tutti i conti correnti, in tutti gli anni (anche quello in corso). Non tocca Budget, Consuntivo o le altre pagine. Mantiene i nomi dei conti e l\u2019elenco degli anni.'));
 var resetBtn = el('button','btn danger','Azzera dati storici');
 resetBtn.onclick = function(){
 showConfirmCodeModal('Questo azzera fatturato/produzione degli anni archiviati e i saldi di tutti i conti correnti. Digita il PIN di conferma.', '0000', function(){
