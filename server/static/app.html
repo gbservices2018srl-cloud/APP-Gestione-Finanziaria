@@ -1921,8 +1921,8 @@ statsSelectedYear = year;
 render();
 }
 function navigateToLiquidityData(year, month){
-currentPage = 'statistiche';
-statsSelectedYear = year;
+currentPage = 'contoeconomico';
+ceContiAnno = year;
 render();
 scrollAndHighlightMonth(month);
 }
@@ -2140,7 +2140,7 @@ var PAGES = [
 {id:'budget', label:'Budget costi', icon:'&#128188;'},
 {id:'incassi', label:'Previsionale incassi', icon:'&#128176;'},
 {id:'listino', label:'Listino & margini', icon:'&#129513;'},
-{id:'contoeconomico', label:'Conto economico', icon:'&#128203;'},
+{id:'contoeconomico', label:'Conti correnti e accantonamenti', icon:'&#127974;'},
 {id:'statistiche', label:'Statistiche storiche', icon:'&#128202;'},
 {id:'dati', label:'Impostazioni e Backup', icon:'&#128190;'},
 {id:'assistenza', label:'Assistenza', icon:'&#128172;'}
@@ -4911,9 +4911,91 @@ render();
 });
 });
 };
+/* Conti correnti aziendali e grafico della liquidità (pagina «Conti correnti e accantonamenti»), per anno */
+var ceContiAnno = null;
+function renderContiCorrenti(main, viewYear){
+var card2 = el('div','card');
+card2.appendChild(el('h2',null,'Conti correnti aziendali (liquidit\u00e0) &mdash; '+viewYear));
+card2.appendChild(el('div','help-tip','I conti sono gli stessi in tutti gli anni: cambia solo il saldo mese per mese. Il totale si somma da solo.'));
+var accBtnRow = el('div','btn-row');
+var addAccBtn = el('button','btn','+ Nuovo conto corrente');
+addAccBtn.onclick = function(){
+showPromptModal('Nome del conto corrente', 'Nuovo conto', function(name){ addBankAccount(name); render(); });
+};
+accBtnRow.appendChild(addAccBtn);
+card2.appendChild(accBtnRow);
+if(STATE.bankAccounts.length===0){
+card2.appendChild(el('div','notebox','Nessun conto corrente ancora aggiunto.'));
+main.appendChild(card2);
+} else {
+var wrap2 = el('div','table-scroll');
+var table2 = document.createElement('table'); table2.className='datatable';
+var head2 = '<tr><th>Conto</th>'+MONTHS_SHORT.map(function(mn){return '<th>'+mn+'</th>';}).join('')+'<th>Media</th><th></th></tr>';
+var body2 = '';
+STATE.bankAccounts.forEach(function(a){
+var arr = ensureBankYear(a.id, viewYear);
+body2 += '<tr><td style="text-align:left;">'+a.name.replace(/</g,'&lt;')+'</td>';
+for(var mb=0; mb<12; mb++){ body2 += '<td><span class="money-cell"><input type="number" data-acc="'+a.id+'" data-m="'+mb+'" value="'+(arr[mb]||'')+'"/></span></td>'; }
+body2 += '<td id="rowavg_'+a.id+'">'+fmtEUR(safeDiv(sum(arr),12))+'</td>';
+body2 += '<td><span class="cat-actions"></span></td></tr>';
+});
+var totRow = '<tr class="total-row"><td>Totale liquidit\u00e0</td>';
+for(var mt=0; mt<12; mt++){ totRow += '<td id="banktot_'+mt+'" data-m="'+mt+'"><b>'+fmtEUR(bankTotalMonth(viewYear,mt))+'</b></td>'; }
+totRow += '<td></td><td></td></tr>';
+table2.innerHTML = '<thead>'+head2+'</thead><tbody>'+body2+totRow+'</tbody>';
+wrap2.appendChild(table2); card2.appendChild(wrap2);
+STATE.bankAccounts.forEach(function(a, idx){
+var rowEl = table2.querySelectorAll('tbody tr')[idx];
+var actionsCell = rowEl ? rowEl.querySelector('.cat-actions') : null;
+if(actionsCell){
+actionsCell.appendChild(renameBtn(function(){return a.name;}, function(v){ renameBankAccount(a.id, v); }, 'Rinomina conto'));
+actionsCell.appendChild(deleteBtn('Eliminare il conto "'+a.name+'" e tutti i suoi saldi (tutti gli anni)?', function(){ removeBankAccount(a.id); }));
+}
+});
+function refreshBankTotals(){
+for(var mm=0; mm<12; mm++){
+var elm = document.getElementById('banktot_'+mm);
+if(elm) elm.innerHTML = '<b>'+fmtEUR(bankTotalMonth(viewYear,mm))+'</b>';
+}
+}
+table2.querySelectorAll('input[data-acc]').forEach(function(inp){
+inp.addEventListener('input', function(){
+var accId = inp.dataset.acc, mIdx = parseInt(inp.dataset.m,10);
+var arr2 = ensureBankYear(accId, viewYear);
+arr2[mIdx] = parseFloat(inp.value)||0;
+saveState();
+var avgEl = document.getElementById('rowavg_'+accId);
+if(avgEl) avgEl.textContent = fmtEUR(safeDiv(sum(arr2),12));
+refreshBankTotals();
+});
+});
+var chartCard = el('div','card');
+chartCard.appendChild(el('h2',null,'Andamento liquidit\u00e0 totale &mdash; '+viewYear));
+var chartWrap = el('div','chart-wrap');
+var cv = document.createElement('canvas'); chartWrap.appendChild(cv); chartCard.appendChild(chartWrap);
+main.appendChild(card2);
+main.appendChild(chartCard);
+setTimeout(function(){
+var data = MONTHS.map(function(_,i){ return bankTotalMonth(viewYear,i); });
+new Chart(cv,{type:'line',data:{labels:MONTHS_SHORT,datasets:[
+{label:'Liquidit\u00e0 totale', data:data, borderColor:'#2F8F9E', backgroundColor:'rgba(47,143,158,.15)', fill:true, tension:.25}
+]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
+onClick:function(evt,elems){ if(elems.length){ navigateToLiquidityData(viewYear, elems[0].index); } }}});
+},0);
+}
+}
 RENDERERS.contoeconomico = function(main){
-main.appendChild(el('h1','pagetitle','Conto economico mensile'));
-main.appendChild(el('p','pagesub','Sintesi aziendale mese per mese, calcolata automaticamente dal Consuntivo Mensile.'));
+main.appendChild(el('h1','pagetitle','Conti correnti e accantonamenti'));
+main.appendChild(el('p','pagesub','Saldi dei conti correnti e liquidit\u00e0, poi la sintesi mese per mese calcolata dal Consuntivo mensile.'));
+var anniC = [STATE.currentYear].concat((STATE.statsYears||[]).map(function(y){ return y.year; })).filter(function(y,i,a){ return a.indexOf(y)===i; }).sort(function(a,b){ return b-a; });
+if(ceContiAnno===null || anniC.indexOf(ceContiAnno)<0) ceContiAnno = STATE.currentYear;
+if(anniC.length>1){
+var selRow = el('div','input-row'); selRow.appendChild(el('label',null,'Anno dei conti correnti'));
+var selA = document.createElement('select'); anniC.forEach(function(y){ var o=document.createElement('option'); o.value=y; o.textContent=y; if(y===ceContiAnno) o.selected=true; selA.appendChild(o); });
+selA.onchange = function(){ ceContiAnno = parseInt(selA.value,10); render(); };
+selRow.appendChild(selA); main.appendChild(selRow);
+}
+renderContiCorrenti(main, ceContiAnno);
 var ce = calcContoEconomico();
 var kpis = el('div','kpi-grid');
 function kpi(label,value,cls){ var k=el('div','kpi'); k.appendChild(el('div','label',label)); k.appendChild(el('div','value '+(cls||''),value)); return k; }
@@ -4989,7 +5071,7 @@ onClick:function(evt,elems){ if(elems.length){ navigateToMonthData(STATE.current
 };
 RENDERERS.statistiche = function(main){
 main.appendChild(el('h1','pagetitle','Statistiche storiche mensili'));
-main.appendChild(el('p','pagesub','Fatturato e valore produzione dell\u2019anno corrente arrivano automaticamente dal Consuntivo Mensile. Puoi archiviare anche gli anni precedenti, con i loro conti correnti.'));
+main.appendChild(el('p','pagesub','Fatturato e valore produzione dell\u2019anno corrente arrivano automaticamente dal Consuntivo Mensile. Puoi archiviare anche gli anni precedenti. I conti correnti sono nella pagina Conti correnti e accantonamenti.'));
 if(STATE.sites.length===0){
 main.appendChild(el('div','notebox','Crea almeno una sede in <b>Budget costi</b> per usare questa pagina.'));
 return;
@@ -5083,78 +5165,9 @@ if(pendEl){ pendEl.textContent = fmtEUR(pendingNow); pendEl.className = pendingN
 });
 });
 }
-var card2 = el('div','card');
-card2.appendChild(el('h2',null,'Conti correnti aziendali (liquidit\u00e0) &mdash; '+viewYear));
-card2.appendChild(el('div','help-tip','I conti sono gli stessi in tutti gli anni: cambia solo il saldo mese per mese. Il totale si somma da solo.'));
-var accBtnRow = el('div','btn-row');
-var addAccBtn = el('button','btn','+ Nuovo conto corrente');
-addAccBtn.onclick = function(){
-showPromptModal('Nome del conto corrente', 'Nuovo conto', function(name){ addBankAccount(name); render(); });
-};
-accBtnRow.appendChild(addAccBtn);
-card2.appendChild(accBtnRow);
-if(STATE.bankAccounts.length===0){
-card2.appendChild(el('div','notebox','Nessun conto corrente ancora aggiunto.'));
-main.appendChild(card2);
-} else {
-var wrap2 = el('div','table-scroll');
-var table2 = document.createElement('table'); table2.className='datatable';
-var head2 = '<tr><th>Conto</th>'+MONTHS_SHORT.map(function(mn){return '<th>'+mn+'</th>';}).join('')+'<th>Media</th><th></th></tr>';
-var body2 = '';
-STATE.bankAccounts.forEach(function(a){
-var arr = ensureBankYear(a.id, viewYear);
-body2 += '<tr><td style="text-align:left;">'+a.name.replace(/</g,'&lt;')+'</td>';
-for(var mb=0; mb<12; mb++){ body2 += '<td><span class="money-cell"><input type="number" data-acc="'+a.id+'" data-m="'+mb+'" value="'+(arr[mb]||'')+'"/></span></td>'; }
-body2 += '<td id="rowavg_'+a.id+'">'+fmtEUR(safeDiv(sum(arr),12))+'</td>';
-body2 += '<td><span class="cat-actions"></span></td></tr>';
-});
-var totRow = '<tr class="total-row"><td>Totale liquidit\u00e0</td>';
-for(var mt=0; mt<12; mt++){ totRow += '<td id="banktot_'+mt+'" data-m="'+mt+'"><b>'+fmtEUR(bankTotalMonth(viewYear,mt))+'</b></td>'; }
-totRow += '<td></td><td></td></tr>';
-table2.innerHTML = '<thead>'+head2+'</thead><tbody>'+body2+totRow+'</tbody>';
-wrap2.appendChild(table2); card2.appendChild(wrap2);
-STATE.bankAccounts.forEach(function(a, idx){
-var rowEl = table2.querySelectorAll('tbody tr')[idx];
-var actionsCell = rowEl ? rowEl.querySelector('.cat-actions') : null;
-if(actionsCell){
-actionsCell.appendChild(renameBtn(function(){return a.name;}, function(v){ renameBankAccount(a.id, v); }, 'Rinomina conto'));
-actionsCell.appendChild(deleteBtn('Eliminare il conto "'+a.name+'" e tutti i suoi saldi (tutti gli anni)?', function(){ removeBankAccount(a.id); }));
-}
-});
-function refreshBankTotals(){
-for(var mm=0; mm<12; mm++){
-var elm = document.getElementById('banktot_'+mm);
-if(elm) elm.innerHTML = '<b>'+fmtEUR(bankTotalMonth(viewYear,mm))+'</b>';
-}
-}
-table2.querySelectorAll('input[data-acc]').forEach(function(inp){
-inp.addEventListener('input', function(){
-var accId = inp.dataset.acc, mIdx = parseInt(inp.dataset.m,10);
-var arr2 = ensureBankYear(accId, viewYear);
-arr2[mIdx] = parseFloat(inp.value)||0;
-saveState();
-var avgEl = document.getElementById('rowavg_'+accId);
-if(avgEl) avgEl.textContent = fmtEUR(safeDiv(sum(arr2),12));
-refreshBankTotals();
-});
-});
-var chartCard = el('div','card');
-chartCard.appendChild(el('h2',null,'Andamento liquidit\u00e0 totale &mdash; '+viewYear));
-var chartWrap = el('div','chart-wrap');
-var cv = document.createElement('canvas'); chartWrap.appendChild(cv); chartCard.appendChild(chartWrap);
-main.appendChild(card2);
-main.appendChild(chartCard);
-setTimeout(function(){
-var data = MONTHS.map(function(_,i){ return bankTotalMonth(viewYear,i); });
-new Chart(cv,{type:'line',data:{labels:MONTHS_SHORT,datasets:[
-{label:'Liquidit\u00e0 totale', data:data, borderColor:'#2F8F9E', backgroundColor:'rgba(47,143,158,.15)', fill:true, tension:.25}
-]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
-onClick:function(evt,elems){ if(elems.length){ navigateToLiquidityData(viewYear, elems[0].index); } }}});
-},0);
-}
 var resetCard = el('div','card');
 resetCard.appendChild(el('h2',null,'Azzera dati storici'));
-resetCard.appendChild(el('div','help-tip','Azzera solo i dati di questa pagina (fatturato/produzione degli anni archiviati e i saldi di tutti i conti correnti, in tutti gli anni). Non tocca Budget, Consuntivo o le altre pagine. Mantiene i nomi dei conti e l\u2019elenco degli anni.'));
+resetCard.appendChild(el('div','help-tip','Azzera fatturato/produzione degli anni archiviati e i saldi di tutti i conti correnti (pagina Conti correnti e accantonamenti), in tutti gli anni. Non tocca Budget, Consuntivo o le altre pagine. Mantiene i nomi dei conti e l\u2019elenco degli anni.'));
 var resetBtn = el('button','btn danger','Azzera dati storici');
 resetBtn.onclick = function(){
 showConfirmCodeModal('Questo azzera fatturato/produzione degli anni archiviati e i saldi di tutti i conti correnti. Digita il PIN di conferma.', '0000', function(){
