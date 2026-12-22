@@ -740,6 +740,7 @@ if(out._editingArchivedYear===undefined) out._editingArchivedYear = null;
 if(out.nextYearBudget===undefined) out.nextYearBudget = null;
 if(out._editingNextYearBudget===undefined) out._editingNextYearBudget = false;
 if(out._budgetLiveBackup===undefined) out._budgetLiveBackup = null;
+if(out._editingNextYearBudget) chiudiBozzaIn(out); /* la bozza si riapre dal tasto «Anno successivo» */
 ['fixed','varPct','ammPct','revenue','guadagnoPct','oneTimeNewUL'].forEach(function(k){ if(!out.budget[k]) out.budget[k]={}; });
 ['revenue','produzione','fixed','varCat','mesiOverride'].forEach(function(k){ if(!out.consuntivo[k]) out.consuntivo[k]={}; });
 ['tmv','conv','splitPVest','splitPVint','splitOVint','splitNC'].forEach(function(f){ if(!out.incassi[f]) out.incassi[f]={}; });
@@ -930,7 +931,7 @@ b.textContent = off ? ('\ud83d\udcf4 Sei offline' + (del ? ' \u00b7 copia del ' 
 }
 async function salvaOffline(){
 var pend = await offLeggi();
-var v = { base: pend ? pend.base : (DATIBASE || clona(STATE)), rev: pend ? pend.rev : serverRev, mine: clona(STATE), il: new Date().toISOString() };
+var v = { base: pend ? pend.base : (DATIBASE || clona(statoDaSalvare())), rev: pend ? pend.rev : serverRev, mine: clona(statoDaSalvare()), il: new Date().toISOString() };
 haPend = await offScrivi(v);
 barraRete();
 return haPend;
@@ -1004,12 +1005,12 @@ if(saveInCorso){ saveDaRifare = true; return; }
 saveInCorso = true; saveDaRifare = false;
 try{
 if(haPend || OFFLINE || !navigator.onLine) throw new Error('offline');   // ci sono già modifiche offline da inviare: si continua sul dispositivo
-var corpo = {data: STATE}; if(serverRev !== null) corpo.rev = serverRev;
+var corpo = {data: statoDaSalvare()}; if(serverRev !== null) corpo.rev = serverRev;
 var r = await apiSend('/api/company/data', 'PUT', corpo);
 if(r.status === 409 && r.data && r.data.conflict){ datiInConflitto = true; lastSaveOk = false; mostraConflitto(); }
 else {
 lastSaveOk = r.ok;
-if(r.ok && r.data && r.data.rev !== undefined){ serverRev = r.data.rev; DATIBASE = clona(STATE); }
+if(r.ok && r.data && r.data.rev !== undefined){ serverRev = r.data.rev; DATIBASE = clona(corpo.data); }
 flashStatus(r.ok ? 'Salvato' : 'Errore nel salvataggio: riprova');
 }
 }catch(e){
@@ -1168,6 +1169,7 @@ function removeFixedCat(id){
 var items = STATE.fixedItems.filter(function(it){return it.catId===id;});
 items.forEach(function(it){ removeFixedItem(it.id, true); });
 STATE.fixedCats = STATE.fixedCats.filter(function(c){return c.id!==id;});
+segnaTolto('fixedCats', id);
 saveState();
 }
 function addFixedItem(catId, name, siteId){
@@ -1175,30 +1177,30 @@ var id = uid('fitem');
 var newIt = {id:id, catId:catId, name:name||'Nuova voce'}; if(siteId) newIt.siteId = siteId;
 STATE.fixedItems.push(newIt);
 STATE.budget.fixed[id] = {};
-STATE.consuntivo.fixed[id] = {};
-STATE.sites.forEach(function(s){ STATE.budget.fixed[id][s.id]=0; STATE.consuntivo.fixed[id][s.id]=newConsFixedEntry(); });
+if(!inBozza()) STATE.consuntivo.fixed[id] = {};
+STATE.sites.forEach(function(s){ STATE.budget.fixed[id][s.id]=0; if(!inBozza()) STATE.consuntivo.fixed[id][s.id]=newConsFixedEntry(); });
 saveState();
 return id;
 }
 function removeFixedItem(id, skipSave){
 STATE.fixedItems = STATE.fixedItems.filter(function(it){return it.id!==id;});
 delete STATE.budget.fixed[id];
-delete STATE.consuntivo.fixed[id];
+if(inBozza()) segnaTolto('fixedItems', id); else delete STATE.consuntivo.fixed[id];
 if(!skipSave) saveState();
 }
 function addVarCat(name, suppliers){
 var id = uid('vcat');
 STATE.varCats.push({id:id, name:name||'Nuova categoria variabile', suppliers: !!suppliers});
 STATE.budget.varPct[id] = {};
-STATE.consuntivo.varCat[id] = {};
-STATE.sites.forEach(function(s){ STATE.budget.varPct[id][s.id]=0; STATE.consuntivo.varCat[id][s.id]=newConsVarEntry(suppliers); });
+if(!inBozza()) STATE.consuntivo.varCat[id] = {};
+STATE.sites.forEach(function(s){ STATE.budget.varPct[id][s.id]=0; if(!inBozza()) STATE.consuntivo.varCat[id][s.id]=newConsVarEntry(suppliers); });
 saveState();
 return id;
 }
 function removeVarCat(id){
 STATE.varCats = STATE.varCats.filter(function(c){return c.id!==id;});
 delete STATE.budget.varPct[id];
-delete STATE.consuntivo.varCat[id];
+if(inBozza()) segnaTolto('varCats', id); else delete STATE.consuntivo.varCat[id];
 saveState();
 }
 
@@ -2039,22 +2041,58 @@ fatti.push(p);
 });
 return fatti;
 }
+/* ===== Bozza di budget dell'anno dopo: ha una STRUTTURA SUA (macro-gruppi, voci, categorie variabili) =====
+   Rinominare, aggiungere o eliminare righe nella bozza NON tocca l'anno corrente (dicembre 2026, chiesto da Giancarlo).
+   La struttura della bozza sta in nextYearBudget.struttura; quello che si toglie nella bozza in nextYearBudget.tolti.
+   Diventa la struttura vera solo alla chiusura dell'anno (archiveCurrentYear). Le voci nate nel frattempo nell'anno
+   corrente (es. nuovi collaboratori) entrano anche nella bozza, se lì non sono state tolte. */
+var CHIAVI_STRUTTURA = ['fixedCats','fixedItems','varCats'];
+function allineaStruttura(str, live, tolti){
+tolti = tolti || {};
+CHIAVI_STRUTTURA.forEach(function(k){
+var ids = {}; (str[k]||[]).forEach(function(x){ ids[x.id]=true; });
+var via = {}; (tolti[k]||[]).forEach(function(id){ via[id]=true; });
+(live[k]||[]).forEach(function(x){ if(!ids[x.id] && !via[x.id]) str[k].push(JSON.parse(JSON.stringify(x))); });
+});
+var cats = {}; str.fixedCats.forEach(function(c){ cats[c.id]=true; });
+str.fixedItems = str.fixedItems.filter(function(it){ return cats[it.catId]; });
+return str;
+}
+function chiudiBozzaIn(st){ /* esce dalla modifica della bozza (anche su una copia da salvare) */
+if(!st._editingNextYearBudget) return st;
+var draft = st.budget;
+if(st._strutturaLive){
+draft.struttura = {}; CHIAVI_STRUTTURA.forEach(function(k){ draft.struttura[k] = st[k]; st[k] = st._strutturaLive[k]; });
+}
+st.nextYearBudget = draft;
+if(st._budgetLiveBackup) st.budget = st._budgetLiveBackup;
+st._budgetLiveBackup = null; st._strutturaLive = null; st._editingNextYearBudget = false;
+return st;
+}
+/* quello che va al server: sempre l'anno corrente com'è, con la bozza (budget e struttura) nel suo posto */
+function statoDaSalvare(){ return STATE._editingNextYearBudget ? chiudiBozzaIn(clona(STATE)) : STATE; }
+function inBozza(){ return !!STATE._editingNextYearBudget; }
+function segnaTolto(k, id){ if(!inBozza()) return; var t = STATE.budget.tolti = STATE.budget.tolti || {}; (t[k] = t[k] || []).indexOf(id)===-1 && t[k].push(id); }
 function enterNextYearBudgetEdit(){
 if(!STATE.nextYearBudget) return false;
 if(STATE._editingArchivedYear!==null || STATE._editingNextYearBudget) return false;
 roundBudgetDraft(STATE.nextYearBudget); /* sistema anche bozze create in precedenza */
+var draft = STATE.nextYearBudget, live = {};
+CHIAVI_STRUTTURA.forEach(function(k){ live[k] = STATE[k]; });
+var str = draft.struttura || {}; CHIAVI_STRUTTURA.forEach(function(k){ if(!Array.isArray(str[k])) str[k] = []; });
+allineaStruttura(str, live, draft.tolti);
+delete draft.struttura;
+STATE._strutturaLive = live;
+CHIAVI_STRUTTURA.forEach(function(k){ STATE[k] = str[k]; });
 STATE._budgetLiveBackup = STATE.budget;
-STATE.budget = STATE.nextYearBudget;
+STATE.budget = draft;
 STATE._editingNextYearBudget = true;
 saveState();
 return true;
 }
 function exitNextYearBudgetEdit(){
 if(!STATE._editingNextYearBudget) return false;
-STATE.nextYearBudget = STATE.budget;
-STATE.budget = STATE._budgetLiveBackup;
-STATE._budgetLiveBackup = null;
-STATE._editingNextYearBudget = false;
+chiudiBozzaIn(STATE);
 saveState();
 return true;
 }
@@ -2073,6 +2111,11 @@ consuntivo: JSON.parse(JSON.stringify(STATE.consuntivo))
 };
 STATE.yearArchives = STATE.yearArchives.filter(function(a){ return a.year!==year; });
 STATE.yearArchives.push(snapshot);
+if(STATE.nextYearBudget && STATE.nextYearBudget.struttura){
+var strN = allineaStruttura(STATE.nextYearBudget.struttura, {fixedCats:STATE.fixedCats, fixedItems:STATE.fixedItems, varCats:STATE.varCats}, STATE.nextYearBudget.tolti);
+CHIAVI_STRUTTURA.forEach(function(k){ STATE[k] = strN[k]; });
+delete STATE.nextYearBudget.struttura; delete STATE.nextYearBudget.tolti;
+}
 STATE.consuntivo = { revenue:{}, produzione:{}, fixed:{}, varCat:{}, mesiOverride:{} };
 STATE.sites.forEach(function(site){
 STATE.consuntivo.revenue[site.id] = MONTHS.map(function(){return 0;});
@@ -2202,6 +2245,7 @@ if(sb && sb.classList.contains('open')) closeMobileMenu(); else openMobileMenu()
 // e scorrimento orizzontale delle tabelle; cambiando pagina invece si riparte dall'alto.
 var _ultimaPagina = null;
 function render(){
+if(STATE && STATE._editingNextYearBudget && currentPage!=='budget') exitNextYearBudgetEdit();
 var stessa = isLoggedIn && _ultimaPagina === currentPage;
 var y = window.scrollY, x = [];
 if(stessa) document.querySelectorAll('#main .table-scroll').forEach(function(t){ x.push([t.scrollLeft, t.scrollTop]); }); // le tabelle scorrono anche in verticale (max 70% dello schermo)
@@ -3333,9 +3377,11 @@ var nameBtn = document.createElement('button');
 nameBtn.className='site-chip-name'; nameBtn.textContent = s.name;
 nameBtn.onclick = function(){ currentBudgetSite = s.id; render(); };
 chip.appendChild(nameBtn);
+if(!inBozza()){ /* le sedi valgono per tutti gli anni: si cambiano dall'anno corrente */
 chip.appendChild(renameBtn(function(){return s.name;}, function(v){ s.name=v; }, 'Rinomina sede'));
 chip.appendChild(duplicateBtn(s.id, s.name));
 chip.appendChild(deleteBtn('Eliminare la sede "'+s.name+'"? Tutti i suoi dati di budget verranno persi.', function(){ removeSite(s.id); if(currentBudgetSite===s.id) currentBudgetSite=null; }));
+}
 chips.appendChild(chip);
 });
 var addSiteBtn = el('button','btn','+ Nuova sede');
@@ -3344,8 +3390,9 @@ showPromptModal('Nome della nuova sede', 'Nuova sede', function(name){
 var id = addSite(name); currentBudgetSite = id; render();
 });
 };
-chips.appendChild(addSiteBtn);
+if(!inBozza()) chips.appendChild(addSiteBtn);
 siteCard.appendChild(chips);
+if(inBozza()) siteCard.appendChild(el('div','help-tip','Nella bozza le sedi non si aggiungono, rinominano o eliminano: si fa dall\u2019anno corrente. Voci e categorie invece qui puoi cambiarle liberamente: l\u2019anno corrente non viene toccato.'));
 main.appendChild(siteCard);
 if(STATE.sites.length===0){
 main.appendChild(el('div','notebox','Crea almeno una sede per iniziare a inserire il budget (va bene anche una sola, se l\u2019azienda ha un unico centro).'));
